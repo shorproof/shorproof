@@ -89,6 +89,8 @@ Scanned /srv/api
 
 The AST scanner covers Node `crypto` (sign/verify, `generateKeyPair`, ECDH, DH, `publicEncrypt`/`privateDecrypt`), **WebCrypto** `crypto.subtle.*`, and the JWT stack — `jsonwebtoken`, `jose` (incl. the `SignJWT` builder) and `express-jwt` — resolving algorithm options by constant propagation and recognizing **ML-DSA-44/65/87 as already post-quantum**. Importing a crypto library is never, by itself, a finding.
 
+**Confirmed usage supersedes the manifest.** A dependency is a claim about what a project *can* do; a call site is a fact about what it *does*. When the source scanner confirms usage of a package, its manifest entry drops to `info` and the severity stays with the call sites that earned it — so a service signing only with ML-DSA-65 reports **nothing vulnerable**, instead of being told to "check which `alg` values you actually use" one line above a `safe` finding naming the one it uses. The entry is downgraded, never removed: the package is still installed, a file may have failed to parse, and absence of evidence isn't proof. Packages the scanner has no rules for — where there is no ground truth — are untouched.
+
 ## GitHub Action (code scanning)
 
 Upload SARIF so findings show up in your repo's **Security → Code scanning** tab and on PRs. A ready-to-copy workflow lives in [`examples/github-action.yml`](./examples/github-action.yml):

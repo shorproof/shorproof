@@ -97,6 +97,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Confirmed usage now supersedes the manifest claim.** A dependency says what
+  a project *can* do; a call site says what it *does*. When the AST scanner
+  confirms usage of a package, its `deps` finding drops to `info` and the
+  severity stays with the call sites — one risk, counted once, at the place it
+  can be fixed.
+
+  This closes a real gap. A service signing only with `ML-DSA-65` still got a
+  `review` for having `jose` in its manifest, telling it to "check which `alg`
+  values you actually use" — printed directly above a `safe` finding naming the
+  algorithm it uses. That is the "import guilt" this project criticises in other
+  scanners, arriving through the manifest instead of the import. Such a project
+  now reports nothing vulnerable at all.
+
+  Bounded deliberately: it only ever *lowers* a severity, so no finding can be
+  invented by it; it fires only on confirmation, and only for packages the AST
+  scanner has rules for, so `node-forge` or `elliptic` — where there is no
+  ground truth — are untouched; and the entry is downgraded rather than removed,
+  because the package is still installed and "no vulnerable usage found" is not
+  proof that none exists. `info` ranks below every `--fail-on` threshold, so a
+  superseded entry can never fail a build. v0.0.1 manifest-only behaviour is
+  unchanged, since nothing can be confirmed without source.
 - **An unresolved algorithm now says why.** `{ algorithm: process.env.JWT_ALG }`
   was reported the same way as a computed expression — "couldn't be resolved
   statically" — which reads as a complaint about what is in fact the most agile

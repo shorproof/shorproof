@@ -40,7 +40,7 @@ Each finding: `source` (`deps`|`ast`|`artifact`), `ruleId`, `severity` (`critica
 
 ## What it scans
 
-- Dependencies (`deps`): `package.json` against a curated knowledge base of crypto packages.
+- Dependencies (`deps`): `package.json` against a curated knowledge base of crypto packages. When the source scanner confirms usage of a package, its manifest entry drops to `info` (inventory) and the severity stays with the confirmed call sites — so a service using only ML-DSA reports nothing vulnerable. Packages the scanner has no rules for are untouched.
 - Source (`ast`): Babel AST, binding-aware. Node `crypto` (sign/verify, `generateKeyPair`, `createECDH`, Diffie-Hellman, `publicEncrypt`/`privateDecrypt`), WebCrypto `crypto.subtle.*` (RSA/ECDSA/ECDH/Ed25519), and the JWT stack (`jsonwebtoken`, `jose` including the `SignJWT` builder, `express-jwt`). Algorithm options are resolved by best-effort constant propagation. `ML-DSA-44/65/87` is recognized as post-quantum (`safe`).
 - Artifacts (`artifacts`): JWKS/JWK (`kty: RSA|EC` → finding; `kty: AKP` → safe, RFC 9964), PEM private/public keys, and X.509 certificates (parsed natively with `node:crypto`; certs valid past ~2030 are elevated).
 

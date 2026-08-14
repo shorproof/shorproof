@@ -6,6 +6,7 @@ import { depsScanner } from './scanners/deps.ts';
 import { astScanner } from './scanners/ast.ts';
 import { artifactsScanner } from './scanners/artifacts.ts';
 import { walkFiles, fileExtension } from './walk.ts';
+import { PACKAGES_BY_RULE_PREFIX } from './rules/index.ts';
 import { VERSION } from './version.ts';
 
 /** The scanners that run by default. */
@@ -44,6 +45,78 @@ function emptyCounts(): SeverityCounts {
   const counts = {} as Record<Severity, number>;
   for (const severity of SEVERITIES) counts[severity] = 0;
   return counts;
+}
+
+/**
+ * A dependency in a manifest is a claim about what a project *can* do. A
+ * confirmed call site is a fact about what it *does*. When both describe the
+ * same package, the fact wins: the manifest entry drops to `info` and keeps
+ * only its inventory value, while the severity stays with the call sites that
+ * earned it.
+ *
+ * This is the tool's own principle applied one level up. `jose` supports both
+ * classical algorithms and ML-DSA, so its manifest entry says "check which
+ * `alg` values you actually use" — advice that is exactly right until the
+ * scanner has already checked, at which point repeating it tells a fully
+ * post-quantum service to go and look at what the very next line of the report
+ * has already told it. That is the "import guilt" this project criticises in
+ * other scanners, arriving through the manifest instead of the import.
+ *
+ * Three properties make this safe to do:
+ *
+ * - It only ever *lowers* severity, so no finding can be invented by it.
+ * - It fires only on confirmation, which is the one thing this scanner is
+ *   built to be sure about.
+ * - It is self-limiting: only packages the AST scanner has rules for can ever
+ *   be confirmed, so `node-forge` or `elliptic` — where there is no ground
+ *   truth — are left exactly as they were.
+ *
+ * The entry is downgraded rather than removed. The package is still installed,
+ * a file may have failed to parse, and "no vulnerable usage found" is not proof
+ * that none exists — so it stays in the inventory, and in the CBOM, at a
+ * severity that can never fail a build.
+ */
+function supersedeConfirmedDependencies(findings: readonly Finding[]): Finding[] {
+  // Packages whose usage this scan actually saw, and what it saw.
+  const confirmed = new Map<string, Finding[]>();
+  for (const finding of findings) {
+    if (finding.source !== 'ast') continue;
+    const prefix = finding.ruleId.split('/')[0];
+    if (prefix === undefined) continue;
+    for (const pkg of PACKAGES_BY_RULE_PREFIX.get(prefix) ?? []) {
+      confirmed.set(pkg, [...(confirmed.get(pkg) ?? []), finding]);
+    }
+  }
+  if (confirmed.size === 0) return [...findings];
+
+  return findings.map((finding) => {
+    if (finding.source !== 'deps') return finding;
+    const usages = confirmed.get(finding.package);
+    if (!usages || usages.length === 0) return finding;
+    if (finding.severity === 'info') return finding;
+
+    const n = usages.length;
+    const one = n === 1;
+    const subject = one ? 'its one confirmed call site is' : `all ${n} confirmed call sites are`;
+    const pointer = one
+      ? 'the call site reported in source carries'
+      : `the ${n} call sites reported in source carry`;
+    const allSafe = usages.every((u) => u.severity === 'safe');
+    const why = allSafe
+      ? `\`${finding.package}\` is used here, and ${subject} post-quantum or otherwise unaffected by Shor’s algorithm. Listed for inventory only.`
+      : `\`${finding.package}\` is used here — ${pointer} the actual verdict. This manifest entry is listed for inventory only.`;
+
+    return {
+      ...finding,
+      severity: 'info',
+      // We now know the package is used, rather than suspecting it might be.
+      confidence: 'high',
+      why,
+      // The call sites carry the migration advice; repeating a generic version
+      // of it here would be guessing at what the specific findings already say.
+      migration: '',
+    };
+  });
 }
 
 /**
@@ -139,11 +212,15 @@ export async function scan(options: ScanOptions): Promise<ScanResult> {
     emit?.({ kind: 'phase-end', scanner: scanner.name, findings: findings.length - before });
   }
 
-  findings.sort(compareFindings);
+  // Reconcile across scanners before anything is counted or sorted: a manifest
+  // claim yields to a confirmed call site, so the counts and the exit code
+  // reflect what the code does rather than what it could do.
+  const reconciled = supersedeConfirmedDependencies(findings);
+  reconciled.sort(compareFindings);
   skipped.sort((a, b) => a.file.localeCompare(b.file));
 
   const counts = emptyCounts();
-  for (const finding of findings) counts[finding.severity]++;
+  for (const finding of reconciled) counts[finding.severity]++;
 
   emit?.({ kind: 'scan-end', files: totalFiles, durationMs: Date.now() - startedAt });
 
@@ -151,7 +228,7 @@ export async function scan(options: ScanOptions): Promise<ScanResult> {
     tool: 'shorproof',
     version: VERSION,
     root,
-    findings,
+    findings: reconciled,
     counts,
     scanners: scanners.map((s) => s.name),
     skipped,

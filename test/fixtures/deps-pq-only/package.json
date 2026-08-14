@@ -1,0 +1,7 @@
+{
+  "name": "deps-pq-only-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A fully post-quantum service: jose in the manifest, ML-DSA in the code. The whole report must contain nothing vulnerable.",
+  "dependencies": { "jose": "^6.0.0" }
+}

@@ -1,0 +1,7 @@
+{
+  "name": "deps-confirmed-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Confirmed usage supersedes the manifest claim — but only for packages the AST scanner can actually confirm.",
+  "dependencies": { "jsonwebtoken": "^9.0.2", "node-forge": "^1.3.1" }
+}

@@ -1,0 +1,143 @@
+import { fileURLToPath } from 'node:url';
+import { describe, it, expect } from 'vitest';
+import { scan } from '../src/engine.ts';
+import { PACKAGES_BY_RULE_PREFIX } from '../src/rules/index.ts';
+import { SEVERITY_RANK, type Finding } from '../src/types.ts';
+
+/**
+ * A manifest entry is a claim about what a project *can* do; a confirmed call
+ * site is a fact about what it *does*. When both describe the same package the
+ * fact wins, and the manifest entry keeps only its inventory value.
+ *
+ * The boundaries that make that safe, each pinned here:
+ *
+ * 1. It only ever **lowers** severity — no finding can be invented by it.
+ * 2. It fires only on **confirmation**, and only for packages the AST scanner
+ *    has rules for. A package with no ground truth is untouched.
+ * 3. The entry is **downgraded, not removed** — the package is still installed,
+ *    and "no vulnerable usage found" is not proof that none exists.
+ * 4. v0.0.1 manifest-only behaviour is **unchanged**, because nothing can be
+ *    confirmed without source.
+ */
+
+const fixture = (name: string): string =>
+  fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
+
+const PQ_ONLY = fixture('deps-pq-only');
+const CONFIRMED = fixture('deps-confirmed');
+const MANIFEST_ONLY = fixture('deps-basic');
+
+const dep = (findings: readonly Finding[], pkg: string): Finding | undefined =>
+  findings.find((f) => f.source === 'deps' && f.package === pkg);
+
+describe('a fully post-quantum service', () => {
+  it('reports nothing vulnerable at all', async () => {
+    // The whole promise, in one assertion. Before this reconciliation, this
+    // exact project produced a `review` telling a service that signs only with
+    // ML-DSA to "check which alg values you actually use" — directly above a
+    // `safe` finding naming the algorithm it uses.
+    const { findings, counts } = await scan({ root: PQ_ONLY });
+
+    expect(counts.critical).toBe(0);
+    expect(counts.high).toBe(0);
+    expect(counts.medium).toBe(0);
+    expect(counts.review).toBe(0);
+    expect(counts.safe).toBe(1);
+
+    const jose = dep(findings, 'jose');
+    expect(jose?.severity).toBe('info');
+    expect(jose?.why).toContain('post-quantum or otherwise unaffected');
+    expect(jose?.migration).toBe(''); // nothing to migrate, so nothing to advise
+  });
+
+  it('still lists the package, because absence of evidence is not proof', async () => {
+    // A file could have failed to parse; the package is installed either way.
+    const { findings } = await scan({ root: PQ_ONLY });
+    expect(dep(findings, 'jose')).toBeDefined();
+  });
+});
+
+describe('when confirmed usage is vulnerable', () => {
+  it('leaves the severity with the call site that can be fixed', async () => {
+    const { findings } = await scan({ root: CONFIRMED });
+    const site = findings.find((f) => f.ruleId === 'jsonwebtoken/rs256');
+    expect(site?.severity).toBe('high');
+    expect(dep(findings, 'jsonwebtoken')?.severity).toBe('info');
+    // One risk, counted once.
+    expect(findings.filter((f) => f.severity === 'high')).toHaveLength(1);
+  });
+
+  it('points at the call sites rather than repeating generic advice', async () => {
+    const { findings } = await scan({ root: CONFIRMED });
+    const jsonwebtoken = dep(findings, 'jsonwebtoken');
+    expect(jsonwebtoken?.why).toContain('carries the actual verdict');
+    expect(jsonwebtoken?.confidence).toBe('high'); // we know it is used, not suspect it
+  });
+});
+
+describe('the rule is self-limiting', () => {
+  it('leaves a package it cannot confirm exactly as it was', async () => {
+    // node-forge sits in the same manifest as a confirmed jsonwebtoken. The
+    // AST scanner has no rules for it, so there is no ground truth to
+    // supersede anything with. A regression that downgraded every dependency
+    // once any package was confirmed would show up here.
+    const withSource = await scan({ root: CONFIRMED });
+    const forge = dep(withSource.findings, 'node-forge');
+    expect(forge?.severity).toBe('review');
+    expect(forge?.why).not.toContain('inventory only');
+  });
+
+  it('only claims packages the rules actually speak for', () => {
+    // Derived from the rules' own module specifiers, so a prefix and a package
+    // name diverging cannot silently break the mapping.
+    expect(PACKAGES_BY_RULE_PREFIX.get('jsonwebtoken')).toEqual(['jsonwebtoken']);
+    expect(PACKAGES_BY_RULE_PREFIX.get('jose')).toEqual(['jose']);
+    expect(PACKAGES_BY_RULE_PREFIX.get('express-jwt')).toEqual(['express-jwt']);
+    // Node's crypto is a builtin and can never be a manifest entry.
+    expect(PACKAGES_BY_RULE_PREFIX.get('crypto')).toBeUndefined();
+    expect(PACKAGES_BY_RULE_PREFIX.get('webcrypto')).toBeUndefined();
+    for (const packages of PACKAGES_BY_RULE_PREFIX.values()) {
+      for (const pkg of packages) {
+        expect(pkg.startsWith('node:')).toBe(false);
+        expect(pkg).not.toBe('crypto');
+      }
+    }
+  });
+});
+
+describe('it can only ever lower a severity', () => {
+  it('never raises one, in any fixture', async () => {
+    for (const root of [PQ_ONLY, CONFIRMED, MANIFEST_ONLY]) {
+      const { findings } = await scan({ root });
+      for (const finding of findings) {
+        if (finding.source !== 'deps') continue;
+        if (finding.severity !== 'info') continue;
+        // An `info` dependency must have been downgraded, never promoted:
+        // nothing in the knowledge base ships at `info`.
+        expect(finding.why).toContain('inventory only');
+      }
+    }
+  });
+
+  it('leaves a manifest-only project untouched, preserving v0.0.1 behaviour', async () => {
+    // deps-basic has no source at all, so nothing can be confirmed there — and
+    // it is the oracle the v0.0.1 parity test compares against.
+    const { findings } = await scan({ root: MANIFEST_ONLY });
+    expect(findings.length).toBeGreaterThan(0);
+    for (const finding of findings) {
+      expect(finding.source).toBe('deps');
+      expect(finding.severity).not.toBe('info');
+      expect(SEVERITY_RANK[finding.severity]).toBeLessThanOrEqual(SEVERITY_RANK.safe);
+    }
+  });
+});
+
+describe('exit codes follow the reconciled verdict', () => {
+  it('does not fail a build for a package whose confirmed usage is safe', async () => {
+    // `info` ranks below every allowed --fail-on threshold, so a fully
+    // post-quantum project cannot be failed by its own dependency list.
+    const { findings } = await scan({ root: PQ_ONLY });
+    const worst = Math.min(...findings.map((f) => SEVERITY_RANK[f.severity]));
+    expect(worst).toBeGreaterThan(SEVERITY_RANK.review);
+  });
+});
