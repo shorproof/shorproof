@@ -9,6 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`--format agility`** — a crypto-agility report: not how exposed you are, but
+  how many places you would have to change. Three codebases can be identically
+  quantum-vulnerable while migrating one costs fourteen edits, another one, and
+  another none — and nothing was measuring that.
+  - Every algorithm decision is classified by where it actually comes from:
+    `inline` (a literal at the call site), `local` (a const in a function),
+    `module` (a module-level const), `imported`, `config` (`process.env.X` or a
+    function parameter), `dynamic`. Each is an **AST fact** — a parameter is a
+    parameter, an import is an import — never an inference from an identifier's
+    name.
+  - **"Blast radius" is a count of distinct edit points, not a score.** No
+    weights, nothing tunable; call sites sharing one constant collapse to a
+    single edit, which is the entire measurement. Reported as an honest lower
+    bound: imported and computed values cannot be located, and
+    configuration-driven ones need no edit and are excluded rather than counted
+    as free work.
+  - Agility is **never a severity**: it does not reach `--fail-on`, SARIF alerts
+    or the CBOM, and findings with no algorithm choice in code carry none at all.
+- **`agility` on AST findings** — additive in the JSON schema:
+  `{ source, line, column, name }`, naming the definition to edit.
+- **Migration plan steps now carry their cost** — `10 sites · 7 edit points`,
+  from the same data. Printed only when the two differ.
+
 - **`shorproof oidc <issuer-url>...`** — audit live OpenID Connect issuers.
   Reads each issuer's discovery document, follows `jwks_uri`, and classifies the
   published keys and the advertised signing algorithms. Key classification
@@ -74,6 +97,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **An unresolved algorithm now says why.** `{ algorithm: process.env.JWT_ALG }`
+  was reported the same way as a computed expression — "couldn't be resolved
+  statically" — which reads as a complaint about what is in fact the most agile
+  arrangement available. Configuration-driven and imported values are now named
+  as such, and a configured one is told plainly that switching algorithms will
+  be a config change rather than a code change. Severity is unchanged: the
+  algorithm genuinely is unknown, so it stays `review`.
 - The engine **walks the tree once** for the union of every scanner's
   extensions and hands each scanner its own slice, instead of each scanner
   walking the whole tree itself. The tree is read once rather than twice, and

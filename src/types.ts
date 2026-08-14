@@ -84,6 +84,49 @@ export const MIGRATION_ROLES = [
 ] as const;
 export type MigrationRole = (typeof MIGRATION_ROLES)[number];
 
+// --- Crypto agility ------------------------------------------------------
+
+/**
+ * Where a call site's algorithm choice is written — and therefore what it costs
+ * to change it. Ordered least to most agile.
+ *
+ * This is not a severity and must never be treated as one: two call sites can
+ * be equally quantum-vulnerable while migrating one costs fourteen edits and
+ * the other costs none. Severity answers "how exposed am I"; this answers "how
+ * hard is it to change", which is the question every migration plan runs into
+ * and no scanner has been measuring.
+ *
+ * - `inline`   — a literal at the call site. One edit per site.
+ * - `local`    — a `const` inside a function. One edit for that function.
+ * - `module`   — a module-level `const`. One edit changes every site in the file.
+ * - `imported` — defined in another module: a single edit point, outside this scan.
+ * - `config`   — `process.env.X`, or a function parameter. Chosen at run time;
+ *                no code edit at all. The agile end of the scale.
+ * - `dynamic`  — computed, and not statically resolvable.
+ *
+ * Every value is an AST fact — a parameter is a parameter, an import is an
+ * import — never a guess about what an identifier's name suggests.
+ */
+export const AGILITY_SOURCES = [
+  'inline',
+  'local',
+  'module',
+  'imported',
+  'config',
+  'dynamic',
+] as const;
+export type AgilitySource = (typeof AGILITY_SOURCES)[number];
+
+/** How a finding's algorithm choice is supplied, and where to change it. */
+export interface Agility {
+  readonly source: AgilitySource;
+  /** 1-based position of the literal that supplies the value — the edit point. */
+  readonly line?: number;
+  readonly column?: number;
+  /** The binding or environment variable the value travelled through. */
+  readonly name?: string;
+}
+
 // --- Confidence ----------------------------------------------------------
 
 /**
@@ -238,6 +281,13 @@ export interface DepFinding extends FindingBase {
 export interface AstFinding extends FindingBase {
   readonly source: 'ast';
   readonly snippet: string;
+  /**
+   * How this call site's algorithm is supplied — present only where an
+   * algorithm was actually chosen in code. A dependency in a manifest and a key
+   * file on disk have no such choice to describe, so they carry none rather
+   * than a filled-in default that would be fiction.
+   */
+  readonly agility?: Agility;
 }
 
 /** A finding from the artifact scanner — JWKS/PEM/certs (M4+). */

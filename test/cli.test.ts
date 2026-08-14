@@ -208,6 +208,20 @@ describe('CLI scan progress', () => {
     expect(run.stderr).toBe('');
   });
 
+  it('renders a crypto-agility report with --format agility', () => {
+    const run = runCli([REPO_ROOT, '--format', 'agility']);
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain('# Crypto-agility report');
+    expect(run.stdout).toContain('Blast radius:');
+  });
+
+  it('keeps agility out of the failure threshold', () => {
+    // Agility says how hard something is to change, never how dangerous it is.
+    // A project of purely inline algorithm choices must not fail a run for it.
+    const inlineOnly = fileURLToPath(new URL('./fixtures/ast-agility', import.meta.url));
+    expect(runCli([inlineOnly, '--fail-on', 'critical']).status).toBe(0);
+  });
+
   it('renders a migration plan with --format plan', () => {
     const run = runCli([DEPS_BASIC, '--format', 'plan']);
     expect(run.status).toBe(0);

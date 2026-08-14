@@ -33,6 +33,7 @@ npx shorproof --json               # stable machine-readable JSON
 npx shorproof --format sarif       # SARIF 2.1.0 for GitHub code scanning
 npx shorproof --format cbom        # CycloneDX 1.6 Cryptographic BOM
 npx shorproof --format plan        # ordered Markdown migration plan
+npx shorproof --format agility     # how many places you'd have to edit
 
 # CI gating
 npx shorproof --fail-on high       # exit 1 on any high+ finding
@@ -146,6 +147,7 @@ SHA-256 is never flagged as a risk, and symmetric crypto is never implied to be 
 - **sarif** — SARIF 2.1.0 so GitHub code scanning renders findings on PRs. Severity maps to SARIF level and GitHub's `security-severity`; post-quantum/inventory findings are informational, not alerts.
 - **cbom** — CycloneDX 1.6 Cryptographic Bill of Materials: a full inventory (vulnerable and post-quantum alike) with `algorithmProperties` and NIST quantum security levels. Validated against the CycloneDX 1.6 schema.
 - **plan** — an ordered Markdown migration plan (see [above](#migration-plan---format-plan)).
+- **agility** — how many places you'd have to edit (see [above](#crypto-agility---format-agility)).
 
 ### JSON schema
 
@@ -165,6 +167,9 @@ SHA-256 is never flagged as a risk, and symmetric crypto is never implied to be 
       // Where this sits in a migration. Drives --format plan; also lets an
       // agent tell a signer from a verifier, which the ruleId cannot.
       "role": "sign",                 // verify|keygen|keystore|publish|sign|encrypt|inventory
+      // AST findings only, and only where an algorithm was chosen in code:
+      // where that choice lives, and therefore what changing it costs.
+      "agility": { "source": "module", "line": 4, "name": "SIGNING_ALG" },
       "algorithm": "RS256",
       "title": "…", "why": "…", "migration": "…",
       "confidence": "high",           // high|medium|low
@@ -247,6 +252,48 @@ What the plan will never do: invent effort estimates or timelines, drop a step
 because this repo happened to contain no evidence for it (your verifiers may
 live in another service), put an unresolved `review` finding into a confident
 step, or tell you to migrate something that is already `safe`.
+
+## Crypto agility (`--format agility`)
+
+Every migration meeting opens with *"how long will this take?"* — and no scanner
+has been measuring the thing that decides the answer. These three are identically
+quantum-vulnerable, and cost wildly different amounts to migrate:
+
+```js
+sign(p, k, { algorithm: 'RS256' });              // 14 sites → 14 edits
+sign(p, k, { algorithm: SIGNING_ALG });          // 14 sites →  1 edit
+sign(p, k, { algorithm: process.env.JWT_ALG });  // 14 sites →  0 edits
+```
+
+```bash
+npx shorproof --format agility
+```
+
+```text
+| Where the algorithm comes from | Sites | Edit points | Cost                  |
+| inline at the call site        |     2 |           2 | one edit per site     |
+| a module-level const           |     2 |           1 | one edit per definition|
+| chosen at run time             |     2 |           0 | no code edit          |
+
+**Blast radius: 4 edit points across 3 files.**
+```
+
+Each call site is classified by where its algorithm actually comes from —
+`inline`, `local`, `module`, `imported`, `config`, `dynamic` — and every level is
+an **AST fact**, never a guess about what an identifier is named: a parameter is
+a parameter, an import is an import, `process.env.X` is `process.env.X`.
+
+**Blast radius is a count of distinct edit points, not a score.** No weights,
+nothing tunable. Call sites sharing one constant collapse to one edit — that
+collapse is the whole measurement. It is an honest lower bound and says so:
+imported and computed values can't be located, and configuration-driven ones
+need no edit at all, so they're excluded rather than counted as free work.
+
+Agility is **not a severity**. It never reaches `--fail-on`, SARIF alerts or the
+CBOM: "hard to change" and "dangerous" are different questions. Findings with no
+algorithm choice in code (a dependency, a key file) carry no agility at all.
+
+`--format plan` uses the same data — steps read `10 sites · 7 edit points`.
 
 ## Scan progress
 

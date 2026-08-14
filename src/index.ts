@@ -12,9 +12,9 @@ export { scan, DEFAULT_SCANNERS } from './engine.ts';
 export type { ScanOptions } from './engine.ts';
 export type { ScanProgressEvent, ProgressListener } from './progress.ts';
 export { scanSource } from './scanners/ast.ts';
-export { renderText, renderJson, renderPlan } from './reporters/index.ts';
+export { renderText, renderJson, renderPlan, renderAgility } from './reporters/index.ts';
 export type { ReportFormat, TextReportOptions } from './reporters/index.ts';
-export { MIGRATION_ROLES } from './types.ts';
+export { MIGRATION_ROLES, AGILITY_SOURCES } from './types.ts';
 export { RECIPES } from './rules/recipes.ts';
 export type { Recipe } from './rules/recipes.ts';
 // Live-issuer auditing. Kept out of the default scan path on purpose: importing
@@ -29,6 +29,8 @@ export type {
   Severity,
   Category,
   MigrationRole,
+  AgilitySource,
+  Agility,
   Confidence,
   Rule,
   DepRule,

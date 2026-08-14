@@ -8,8 +8,9 @@ export { renderJson } from './json.ts';
 export { renderSarif } from './sarif.ts';
 export { renderCbom } from './cbom.ts';
 export { renderPlan } from './plan.ts';
+export { renderAgility } from './agility.ts';
 
-export const REPORT_FORMATS = ['text', 'json', 'sarif', 'cbom', 'plan'] as const;
+export const REPORT_FORMATS = ['text', 'json', 'sarif', 'cbom', 'plan', 'agility'] as const;
 export type ReportFormat = (typeof REPORT_FORMATS)[number];
 
 /** Narrow an untrusted string to a supported report format. */

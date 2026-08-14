@@ -3,6 +3,7 @@ import type { NodePath, Scope } from '@babel/traverse';
 import type { ParseResult } from '@babel/parser';
 import type * as t from '@babel/types';
 import type {
+  Agility,
   AlgOutcome,
   AstFinding,
   AstRule,
@@ -29,7 +30,13 @@ import {
 import { JWA_ALGS } from '../rules/jwa.ts';
 import { parseSource, traverse } from '../babel.ts';
 import { resolveCallTarget, resolveCallee, type CallTarget } from './binding.ts';
-import { objectProperty, resolveObject, resolveString, resolveStringArray } from './constprop.ts';
+import {
+  objectProperty,
+  resolve,
+  resolveArray,
+  resolveObject,
+  type Resolution,
+} from './constprop.ts';
 
 /** Source extensions the AST scanner parses. */
 const SOURCE_EXTENSIONS = ['.js', '.cjs', '.mjs', '.jsx', '.ts', '.cts', '.mts', '.tsx'] as const;
@@ -46,6 +53,7 @@ interface FindingParts {
   readonly lifetimeSensitive: boolean;
   readonly why: string;
   readonly migration: string;
+  readonly agility?: Agility;
 }
 
 /** A one-line, whitespace-collapsed excerpt of the call, for the report. */
@@ -82,6 +90,7 @@ function makeAstFinding(
       column: start ? start.column + 1 : undefined,
     },
     snippet: snippetOf(call, source),
+    ...(parts.agility ? { agility: parts.agility } : {}),
   };
 }
 
@@ -133,13 +142,29 @@ function matchRules(module: string, exportName: string, call: t.CallExpression):
   return matched;
 }
 
-function ruleParts(rule: AstRule): FindingParts {
+/**
+ * Agility for a node:crypto rule. A `firstArg` rule can only match a string
+ * literal written at the call site, so where one fires the choice is `inline`
+ * by construction — no inference involved. The unresolved-family fallback is
+ * exactly the opposite case.
+ */
+function nodeCryptoAgility(rule: AstRule, call: t.CallExpression): Agility | undefined {
+  if (rule.firstArgFallback) return { source: 'dynamic' };
+  if (rule.firstArg === undefined) return undefined; // the API is the finding; no algorithm was chosen
+  const arg = call.arguments[0];
+  const start = arg?.loc?.start;
+  return { source: 'inline', ...(start ? { line: start.line, column: start.column + 1 } : {}) };
+}
+
+function ruleParts(rule: AstRule, call: t.CallExpression): FindingParts {
+  const agility = nodeCryptoAgility(rule, call);
   return {
     ruleId: rule.id,
     title: rule.title,
     severity: rule.severity,
     category: rule.category,
     role: rule.role,
+    ...(agility ? { agility } : {}),
     algorithm: rule.algorithm,
     confidence: rule.confidence,
     lifetimeSensitive: rule.lifetimeSensitive,
@@ -155,7 +180,7 @@ function analyzeNodeCrypto(
   source: string,
 ): AstFinding[] {
   return matchRules(target.module, target.exportName, path.node).map((rule) =>
-    makeAstFinding(ruleParts(rule), file, path.node, source),
+    makeAstFinding(ruleParts(rule, path.node), file, path.node, source),
   );
 }
 
@@ -172,12 +197,41 @@ const JWT_RULES: readonly JwtCallRule[] = [
  * algorithm (RS256) means different work depending on whether the call signs
  * with it or accepts it, and only the caller knows which.
  */
+/** A resolution that yielded nothing and told us nothing about why. */
+const UNRESOLVED: Resolution = { value: null, source: 'dynamic' };
+
+/** The agility record for a resolved value: the same facts, minus the value. */
+function agilityOf(resolution: Resolution): Agility {
+  return {
+    source: resolution.source,
+    ...(resolution.line !== undefined ? { line: resolution.line } : {}),
+    ...(resolution.column !== undefined ? { column: resolution.column } : {}),
+    ...(resolution.name !== undefined ? { name: resolution.name } : {}),
+  };
+}
+
+/**
+ * The most informative reason a set of unresolved values failed to resolve.
+ * "Configured at run time" is a real answer and a good one; "computed" is an
+ * admission. Preferring the former stops a genuinely agile call site from being
+ * reported with the same shrug as an unanalysable one.
+ */
+function pickReason(unresolved: readonly Resolution[]): Resolution {
+  return (
+    unresolved.find((r) => r.source === 'config') ??
+    unresolved.find((r) => r.source === 'imported') ??
+    unresolved[0] ??
+    UNRESOLVED
+  );
+}
+
 function algParts(
   ruleIdPrefix: string,
   label: string,
   alg: string,
   outcome: AlgOutcome,
   role: MigrationRole,
+  agility?: Agility,
 ): FindingParts {
   return {
     ruleId: `${ruleIdPrefix}/${alg.toLowerCase()}`,
@@ -185,6 +239,7 @@ function algParts(
     severity: outcome.severity,
     category: outcome.category,
     role,
+    ...(agility ? { agility } : {}),
     algorithm: outcome.algorithm,
     confidence: outcome.confidence,
     lifetimeSensitive: outcome.lifetimeSensitive,
@@ -193,18 +248,35 @@ function algParts(
   };
 }
 
-function reviewParts(rule: JwtCallRule): FindingParts {
+/**
+ * A confirmed call whose algorithm could not be read. The wording now depends
+ * on *why*, because those are not the same situation: an algorithm supplied by
+ * configuration is the agile arrangement this tool wants people to reach, and
+ * telling them it "couldn't be resolved" reads as a complaint about good code.
+ */
+function reviewParts(rule: JwtCallRule, reason: Resolution): FindingParts {
+  const configured = reason.source === 'config';
+  const named = reason.name ? ` (\`${reason.name}\`)` : '';
+  const why = configured
+    ? `${rule.reviewWhy} Here it is supplied at run time${named} — good for crypto agility, since switching algorithms needs no code change, but it means the algorithm in use cannot be read from the source. Check what your configuration actually sets.`
+    : reason.source === 'imported'
+      ? `${rule.reviewWhy} Here it comes from another module${named}, which this scan did not follow.`
+      : rule.reviewWhy;
+
   return {
     ruleId: rule.reviewRuleId,
     title: rule.reviewTitle,
     severity: 'review',
     category: 'signature',
     role: rule.role,
+    agility: agilityOf(reason),
     algorithm: 'unresolved',
     confidence: 'low',
     lifetimeSensitive: false,
-    why: rule.reviewWhy,
-    migration: rule.reviewMigration,
+    why,
+    migration: configured
+      ? 'Confirm which algorithm the configuration selects; if it is RS/PS/ES, plan a move to ML-DSA (FIPS 204) — the switch itself is already a config change, not a code change.'
+      : rule.reviewMigration,
   };
 }
 
@@ -247,23 +319,26 @@ function analyzeJwt(
     algNode = arg;
   }
 
-  const algValues = rule.algIsArray
-    ? resolveStringArray(path.scope, algNode)
-    : [resolveString(path.scope, algNode)];
+  const resolutions = rule.algIsArray
+    ? (resolveArray(path.scope, algNode) ?? [UNRESOLVED])
+    : [resolve(path.scope, algNode)];
 
   const findings: AstFinding[] = [];
   const seen = new Set<string>();
   let resolvedAny = false;
-  let unresolvedAny = false;
+  const unresolved: Resolution[] = [];
 
-  for (const alg of algValues ?? [null]) {
+  for (const resolution of resolutions) {
+    const alg = resolution.value;
     if (alg === null) {
-      unresolvedAny = true;
+      unresolved.push(resolution);
       continue;
     }
     const outcome = JWA_ALGS[alg];
     if (!outcome) {
-      unresolvedAny = true;
+      // A known string we have no rule for — as unknown as an unresolved one,
+      // but the value did come from somewhere, so keep that provenance.
+      unresolved.push({ ...resolution, value: null });
       continue;
     }
     resolvedAny = true;
@@ -272,7 +347,7 @@ function analyzeJwt(
     const label = `${rule.ruleIdPrefix}.${rule.export}`;
     findings.push(
       makeAstFinding(
-        algParts(rule.ruleIdPrefix, label, alg, outcome, rule.role),
+        algParts(rule.ruleIdPrefix, label, alg, outcome, rule.role, agilityOf(resolution)),
         file,
         path.node,
         source,
@@ -280,8 +355,8 @@ function analyzeJwt(
     );
   }
 
-  if (unresolvedAny && !resolvedAny) {
-    findings.push(makeAstFinding(reviewParts(rule), file, path.node, source));
+  if (unresolved.length > 0 && !resolvedAny) {
+    findings.push(makeAstFinding(reviewParts(rule, pickReason(unresolved)), file, path.node, source));
   }
   return findings;
 }
@@ -312,7 +387,9 @@ function isJoseSignBuilder(node: t.Node, scope: Scope, depth = 0): boolean {
   return false;
 }
 
-function joseReviewParts(): FindingParts {
+function joseReviewParts(reason: Resolution): FindingParts {
+  const configured = reason.source === 'config';
+  const named = reason.name ? ` (\`${reason.name}\`)` : '';
   return {
     ruleId: JOSE_BUILDER_REVIEW.ruleId,
     title: JOSE_BUILDER_REVIEW.title,
@@ -320,10 +397,13 @@ function joseReviewParts(): FindingParts {
     category: 'signature',
     // A jose signing builder — a signer even when its algorithm is unresolved.
     role: 'sign',
+    agility: agilityOf(reason),
     algorithm: 'unresolved',
     confidence: 'low',
     lifetimeSensitive: false,
-    why: JOSE_BUILDER_REVIEW.why,
+    why: configured
+      ? `${JOSE_BUILDER_REVIEW.why} Here it is supplied at run time${named} — good for crypto agility, but it means the algorithm in use cannot be read from the source.`
+      : JOSE_BUILDER_REVIEW.why,
     migration: JOSE_BUILDER_REVIEW.migration,
   };
 }
@@ -358,19 +438,29 @@ function analyzeJoseBuilder(
       : arg.type === 'Identifier'
         ? resolveObject(path.scope, arg)
         : null;
-  if (!obj) return [makeAstFinding(joseReviewParts(), file, path.node, source)];
+  if (!obj) return [makeAstFinding(joseReviewParts(UNRESOLVED), file, path.node, source)];
 
   const algNode = objectProperty(obj, 'alg');
   if (!algNode) return []; // no alg key in the header — nothing to confirm
 
-  const alg = resolveString(path.scope, algNode);
-  if (alg === null) return [makeAstFinding(joseReviewParts(), file, path.node, source)];
+  const resolution = resolve(path.scope, algNode);
+  const alg = resolution.value;
+  if (alg === null) {
+    return [makeAstFinding(joseReviewParts(resolution), file, path.node, source)];
+  }
 
   const outcome = JWA_ALGS[alg];
-  if (!outcome) return [makeAstFinding(joseReviewParts(), file, path.node, source)];
+  if (!outcome) {
+    return [makeAstFinding(joseReviewParts({ ...resolution, value: null }), file, path.node, source)];
+  }
 
   return [
-    makeAstFinding(algParts('jose', 'jose signer', alg, outcome, 'sign'), file, path.node, source),
+    makeAstFinding(
+      algParts('jose', 'jose signer', alg, outcome, 'sign', agilityOf(resolution)),
+      file,
+      path.node,
+      source,
+    ),
   ];
 }
 
@@ -408,14 +498,14 @@ function isWebCryptoHost(node: t.Node, scope: Scope): boolean {
 }
 
 /** The algorithm name from a WebCrypto algorithm arg: 'X', { name: 'X' }, or a const of either. */
-function webcryptoAlgName(scope: Scope, arg: t.Node | undefined): string | null {
-  if (!arg) return null;
+function webcryptoAlgName(scope: Scope, arg: t.Node | undefined): Resolution {
+  if (!arg) return UNRESOLVED;
   const obj = resolveObject(scope, arg);
   if (obj) {
     const nameNode = objectProperty(obj, 'name');
-    return nameNode ? resolveString(scope, nameNode) : null;
+    return nameNode ? resolve(scope, nameNode) : UNRESOLVED;
   }
-  return resolveString(scope, arg);
+  return resolve(scope, arg);
 }
 
 /**
@@ -449,7 +539,8 @@ function analyzeWebCrypto(
 
   const arg = path.node.arguments[rule.algArgIndex];
   const algArg = arg && arg.type !== 'SpreadElement' && arg.type !== 'ArgumentPlaceholder' ? arg : undefined;
-  const algName = webcryptoAlgName(path.scope, algArg);
+  const resolution = webcryptoAlgName(path.scope, algArg);
+  const algName = resolution.value;
   if (algName === null) return [];
 
   const outcome = webcryptoOutcome(algName, rule.kind);
@@ -458,7 +549,7 @@ function analyzeWebCrypto(
   const label = `crypto.subtle.${callee.property.name}`;
   return [
     makeAstFinding(
-      algParts('webcrypto', label, algName, outcome, rule.role),
+      algParts('webcrypto', label, algName, outcome, rule.role, agilityOf(resolution)),
       file,
       path.node,
       source,
