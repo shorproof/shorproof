@@ -31,7 +31,7 @@ jobs:
       # Produce SARIF. Without --fail-on this always exits 0, so the upload
       # step below still runs even when findings exist.
       - name: Run shorproof
-        run: npx shorproof@0.1 . --format sarif > shorproof.sarif
+        run: npx shorproof@0.2 . --format sarif > shorproof.sarif
 
       # Findings appear inline on the PR and in the Security tab.
       - name: Upload SARIF

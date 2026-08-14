@@ -5,32 +5,31 @@ All notable changes to **shorproof** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] — 2026-08-14
+
+0.1.0 could tell you **what** quantum-vulnerable cryptography you had. This
+release is about **what to do with that**: the order the work has to happen in,
+what it will cost you, and what your identity providers are doing about it.
+
+It also carries five rounds of fixes that only surfaced when the scanner was
+pointed at a real 5,000-file monorepo instead of a fixture — including two cases
+where it was reporting a service as at-risk when its actual usage was provably
+safe. Several of those changes lower or reclassify findings you saw in 0.1.0;
+see **Upgrade notes** at the end of this entry.
+
+### Highlights
+
+| | |
+| --- | --- |
+| **`--format plan`** | An ordered migration plan. Signature work has a real trap — switch a signer to ML-DSA before every verifier accepts it and every token in production is rejected — so Track A is ordered and Track B (encryption) is not. |
+| **`--format agility`** | How many distinct places you would actually have to edit. A count of edit points, not a score: call sites sharing one constant collapse to one edit. |
+| **`shorproof oidc <issuer>`** | Audit live OpenID Connect issuers — discovery document, JWKS, and advertised signing algorithms. The only command that touches the network. |
+| **Scan progress** | A "collapse" display for long scans. Written to stderr, so stdout stays byte-identical. |
+| **Confirmed usage wins** | A dependency says what a project *can* do; a call site says what it *does*. When source confirms usage, the manifest entry steps aside. |
 
 ### Added
 
-- **`--format agility`** — a crypto-agility report: not how exposed you are, but
-  how many places you would have to change. Three codebases can be identically
-  quantum-vulnerable while migrating one costs fourteen edits, another one, and
-  another none — and nothing was measuring that.
-  - Every algorithm decision is classified by where it actually comes from:
-    `inline` (a literal at the call site), `local` (a const in a function),
-    `module` (a module-level const), `imported`, `config` (`process.env.X` or a
-    function parameter), `dynamic`. Each is an **AST fact** — a parameter is a
-    parameter, an import is an import — never an inference from an identifier's
-    name.
-  - **"Blast radius" is a count of distinct edit points, not a score.** No
-    weights, nothing tunable; call sites sharing one constant collapse to a
-    single edit, which is the entire measurement. Reported as an honest lower
-    bound: imported and computed values cannot be located, and
-    configuration-driven ones need no edit and are excluded rather than counted
-    as free work.
-  - Agility is **never a severity**: it does not reach `--fail-on`, SARIF alerts
-    or the CBOM, and findings with no algorithm choice in code carry none at all.
-- **`agility` on AST findings** — additive in the JSON schema:
-  `{ source, line, column, name }`, naming the definition to edit.
-- **Migration plan steps now carry their cost** — `10 sites · 7 edit points`,
-  from the same data. Printed only when the two differ.
+#### Commands and output formats
 
 - **`shorproof oidc <issuer-url>...`** — audit live OpenID Connect issuers.
   Reads each issuer's discovery document, follows `jwks_uri`, and classifies the
@@ -53,7 +52,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     redirect hops. `fetch` is injectable, and the test suite makes no real
     requests. One unreachable issuer is reported as a skip and never hides the
     others.
-
 - **`--format plan`** — an ordered Markdown migration plan, not another view of
   the findings list. It exists because signature migration has an ordering trap
   a findings list cannot express: switch a signer to ML-DSA before every
@@ -69,17 +67,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     each step carries a short recipe with its RFC/FIPS references.
   - Nothing `safe` is presented as work, nothing `review` is folded into a
     confident step, and no effort estimates or timelines are invented.
-- **`role` on every finding** (`verify` | `keygen` | `keystore` | `publish` |
-  `sign` | `encrypt` | `inventory`) — an additive field in the JSON schema.
-  Severity says how bad something is; `role` says where it sits in a migration.
-  It has to live on the finding because the rule id cannot carry it:
-  `jsonwebtoken.sign` and `jsonwebtoken.verify` both emit
-  `jsonwebtoken/<alg>`, and those two belong in different steps. Rules declare
-  it as data, and a test fails if any rule or finding lacks one.
-- **`RECIPES`** — migration recipes as reviewed data in the rules layer, each
-  with references, so a recipe goes through the same review discipline as a
-  rule's `why` string.
-
+  - Steps show their cost where it differs from the site count:
+    `10 sites · 7 edit points`.
+- **`--format agility`** — a crypto-agility report: not how exposed you are, but
+  how many places you would have to change. Three codebases can be identically
+  quantum-vulnerable while migrating one costs fourteen edits, another one, and
+  another none — and nothing was measuring that.
+  - Every algorithm decision is classified by where it actually comes from:
+    `inline` (a literal at the call site), `local` (a const in a function),
+    `module` (a module-level const), `imported`, `config` (`process.env.X` or a
+    function parameter), `dynamic`. Each is an **AST fact** — a parameter is a
+    parameter, an import is an import — never an inference from an identifier's
+    name.
+  - **"Blast radius" is a count of distinct edit points, not a score.** No
+    weights, nothing tunable; call sites sharing one constant collapse to a
+    single edit, which is the entire measurement. Reported as an honest lower
+    bound: imported and computed values cannot be located, and
+    configuration-driven ones need no edit and are excluded rather than counted
+    as free work.
+  - Agility is **never a severity**: it does not reach `--fail-on`, SARIF alerts
+    or the CBOM, and findings with no algorithm choice in code carry none at all.
+- **`--ignore <dir>`** — skip a directory name anywhere in the tree, repeatable.
 - **Scan progress display** — a band of cells in superposition that collapses
   into solid blocks as files are finished. Forward motion comes only from
   completed files (`done / total`); while the file total is still unknown
@@ -89,25 +97,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   display is skipped entirely when output is piped, in CI, or on `TERM=dumb`.
   New `--no-progress` flag; `SHORPROOF_PROGRESS=0|1` and `SHORPROOF_ASCII=1`
   environment overrides. The cursor is restored on exit and on Ctrl-C.
+
+#### Finding fields (additive in the JSON schema)
+
+- **`role`** — `verify` | `keygen` | `keystore` | `publish` | `sign` | `encrypt`
+  | `inventory`. Severity says how bad something is; `role` says where it sits in
+  a migration. It has to live on the finding because the rule id cannot carry it:
+  `jsonwebtoken.sign` and `jsonwebtoken.verify` both emit `jsonwebtoken/<alg>`,
+  and those two belong in different steps. Rules declare it as data, and a test
+  fails if any rule or finding lacks one.
+- **`agility`** (AST findings) — `{ source, line, column, name }`, naming the
+  definition you would edit.
+- **`context: "test"`** — set for findings in test code. Never affects severity.
+
+#### Library API
+
 - **`ScanOptions.onProgress`** — structured progress events
   (`ScanProgressEvent`), and **`ScanOptions.signal`** for cancellation via an
   `AbortSignal`. Both are part of the public library API: the engine reports
   what it is doing and stops when told to, without knowing anything about a
-  terminal. `scanSource` is now exported for single-file analysis.
+  terminal. `ScanOptions.ignoreDirs` mirrors `--ignore`.
+- **`scanSource`** is exported for single-file analysis, and **`RECIPES`** for
+  the migration recipes — reviewed data in the rules layer, each with its
+  references, so a recipe goes through the same discipline as a rule's `why`.
 
 ### Changed
 
-- **Framework build output is no longer parsed, and `--ignore <dir>` was added.**
-  The walker skipped `node_modules`, `.git` and `dist`, but not `.next`,
-  `.nuxt`, `.svelte-kit`, `.output`, `.turbo`, `.cache`, `coverage` and friends.
-  On a real monorepo `.next/` alone was 110 MB across 214 files — 82% of
-  everything parsed, 22 seconds of the runtime — and produced not one finding,
-  which is unsurprising: build output is generated, and a finding there is
-  either a duplicate of the source finding that produced it or comes from a
-  bundled dependency. Neither can be fixed at that location. That scan went from
-  45s to 21s with identical results. `build` and `out` are deliberately *not*
-  skipped by default — they are ordinary source directories in some projects,
-  and a silent miss is worse than a slow scan — so `--ignore` exists for them.
+#### Detection and reporting
+
 - **A library's documented default algorithm is now confirmed usage.**
   `jwt.sign(payload, key, { expiresIn })` gives no `algorithm`, and jsonwebtoken
   signs with HS256 (`sign.js`: `alg: options.algorithm || 'HS256'`), rejecting a
@@ -175,6 +192,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as such, and a configured one is told plainly that switching algorithms will
   be a config change rather than a code change. Severity is unchanged: the
   algorithm genuinely is unknown, so it stays `review`.
+#### Scope and performance
+
+- **Framework build output is no longer parsed, and `--ignore <dir>` was added.**
+  The walker skipped `node_modules`, `.git` and `dist`, but not `.next`,
+  `.nuxt`, `.svelte-kit`, `.output`, `.turbo`, `.cache`, `coverage` and friends.
+  On a real monorepo `.next/` alone was 110 MB across 214 files — 82% of
+  everything parsed, 22 seconds of the runtime — and produced not one finding,
+  which is unsurprising: build output is generated, and a finding there is
+  either a duplicate of the source finding that produced it or comes from a
+  bundled dependency. Neither can be fixed at that location. That scan went from
+  45s to 21s with identical results. `build` and `out` are deliberately *not*
+  skipped by default — they are ordinary source directories in some projects,
+  and a silent miss is worse than a slow scan — so `--ignore` exists for them.
 - The engine **walks the tree once** for the union of every scanner's
   extensions and hands each scanner its own slice, instead of each scanner
   walking the whole tree itself. The tree is read once rather than twice, and
@@ -203,6 +233,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one JWKS have one URL and no line numbers, so the plan listed that URL four
   times and named none of the keys needing rotation; each entry now carries its
   `kid`.
+- The CBOM described HMAC as a `block-cipher` whose functions were
+  encrypt/decrypt. HMAC authenticates; it does not encrypt. CycloneDX 1.6 has
+  `mac`, which is what HS256 is, with `tag`/`verify`. `curve` was also taken
+  from whatever sat in parentheses, reading "HS256" out of `HMAC (HS256)` and
+  "ES256, P-256" out of an ECDSA label; it is now matched against real curve
+  names, and Ed25519 gains the curve it always should have had.
+
+### Upgrade notes
+
+Nothing here is a breaking API change — every new field is additive and the
+existing JSON keys, exit codes and rule ids are unchanged. But **your finding
+counts will move**, and mostly downwards:
+
+- **Dependencies whose usage is confirmed in source now report as `info`**
+  instead of their knowledge-base severity. On a real backend this turned
+  `2 high` into `1 high`; the risk did not go away, it moved to the call site
+  that can actually be fixed. `info` ranks below every `--fail-on` threshold, so
+  a build that failed on a superseded dependency alone will now pass. That is
+  intended: it was failing on a capability, not a usage.
+- **`jwt.sign(…)` with no `algorithm` option is now a `safe` finding** rather
+  than silence. Expect new `safe` entries, and expect the corresponding
+  `jsonwebtoken` manifest entry to drop to `info` as a result.
+- **Monorepos will report more dependencies**, because every `package.json` in
+  the tree is read rather than only the root's. If your root has no manifest,
+  0.1.0 reported none at all.
+- **Scan scope is smaller and faster.** Framework build directories (`.next`,
+  `.nuxt`, `.output`, `.svelte-kit`, `.turbo`, `.cache`, `coverage`, …) are no
+  longer walked. If your project keeps real source in one of those names, pass
+  `--ignore` for the ones you *do* want skipped and open an issue about the one
+  you don't.
+- **Interactive runs now animate on stderr.** stdout is byte-for-byte
+  unchanged, and the display is skipped automatically when piped or in CI, so
+  scripts and pipelines are unaffected. `--no-progress` disables it outright.
 
 ## [0.1.0] — 2026-07-19
 
@@ -271,5 +334,6 @@ promise.
   quantum-vulnerable crypto packages against a curated knowledge base. Zero
   dependencies.
 
+[0.2.0]: https://github.com/shorproof/shorproof/releases/tag/v0.2.0
 [0.1.0]: https://github.com/shorproof/shorproof/releases/tag/v0.1.0
 [0.0.1]: https://github.com/shorproof/shorproof/releases/tag/v0.0.1

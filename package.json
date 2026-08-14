@@ -1,7 +1,7 @@
 {
   "name": "shorproof",
-  "version": "0.1.0",
-  "description": "Post-quantum readiness scanner for JavaScript/TypeScript. Finds Shor-breakable crypto (RSA, ECDSA, ECDH) in source, dependencies, JWT/JWKS and PEM/X.509 artifacts, with honest severities and SARIF + CycloneDX CBOM output. Near-zero dependencies.",
+  "version": "0.2.0",
+  "description": "Post-quantum readiness scanner for JavaScript/TypeScript. Finds Shor-breakable crypto (RSA, ECDSA, ECDH) in source, dependencies, JWT/JWKS and PEM/X.509 artifacts — then gives you an ordered migration plan, a crypto-agility report, and a live OpenID Connect issuer audit. SARIF + CycloneDX CBOM output, honest severities, near-zero dependencies.",
   "type": "module",
   "bin": {
     "shorproof": "dist/cli.js"
@@ -56,6 +56,8 @@
     "harvest-now-decrypt-later",
     "hndl",
     "crypto-agility",
+    "crypto-inventory",
+    "migration-plan",
     "rsa",
     "ecdsa",
     "jwt",
@@ -63,6 +65,8 @@
     "jose",
     "jsonwebtoken",
     "webcrypto",
+    "oidc",
+    "openid-connect",
     "audit"
   ],
   "author": "Usama Amjid",

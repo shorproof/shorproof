@@ -14,9 +14,25 @@
 
 `shorproof` finds the **quantum-vulnerable cryptography** in your project — the RSA, ECDSA, ECDH and elliptic-curve usage that [Shor's algorithm](https://en.wikipedia.org/wiki/Shor%27s_algorithm) breaks once large-scale quantum computers arrive — and points you to the NIST post-quantum replacements (ML-KEM / FIPS 203, ML-DSA / FIPS 204).
 
-It scans **source code, dependencies, JWT/JWKS, and PEM/X.509 key material**, and reports findings as text, JSON, **SARIF** (GitHub code scanning) or a **CycloneDX 1.6 CBOM**.
+It scans **source code, dependencies, JWT/JWKS, PEM/X.509 key material, and live OpenID Connect issuers** — then tells you **what order to fix it in** and **how many places you'd have to change**. Findings come out as text, JSON, **SARIF** (GitHub code scanning), a **CycloneDX 1.6 CBOM**, an ordered **migration plan**, or a **crypto-agility report**.
 
 **Why it's different:** auth/JWT-first, **binding-aware** (it tracks the real import, not a variable named `jwt`), **near-zero dependency** (exactly two), and built so every finding survives review by a cryptographer — **no fear-mongering, no false positives by design.** It even tells you what you've *already* done right: ML-KEM / ML-DSA usage is reported as `safe` ✓.
+
+## What's new in 0.2.0
+
+0.1.0 could tell you *what* quantum-vulnerable cryptography you had. 0.2.0 is
+about **what to do with it**.
+
+| | |
+| --- | --- |
+| [**`--format plan`**](#migration-plan---format-plan) | An ordered migration plan. Signature work has a real trap — switch a signer to ML-DSA before every verifier accepts it and every token in production is rejected — so the plan is ordered around it. |
+| [**`--format agility`**](#crypto-agility---format-agility) | How many distinct places you'd actually have to edit. A count of edit points, not a score. |
+| [**`shorproof oidc <issuer>`**](#auditing-live-issuers-shorproof-oidc) | Audit live OpenID Connect issuers — discovery document, JWKS, advertised algorithms. |
+| [**Scan progress**](#scan-progress) | A "collapse" display for long scans, on stderr, so stdout stays byte-identical. |
+| **Confirmed usage wins** | A dependency says what a project *can* do; a call site says what it *does*. When source confirms usage, the manifest entry steps aside — so a service signing only with ML-DSA now reports **nothing vulnerable**. |
+
+Your finding counts will move, mostly downwards. See the
+[upgrade notes](./CHANGELOG.md#upgrade-notes).
 
 ## Quick start
 
@@ -65,7 +81,7 @@ Requires Node.js **≥ 20.12** (tested on 20, 22, 24).
 ## Example
 
 ```text
-shorproof v0.1.0 — post-quantum readiness scanner
+shorproof v0.2.0 — post-quantum readiness scanner
 Scanned /srv/api
 
   CRITICAL (1)
@@ -164,45 +180,6 @@ SHA-256 is never flagged as a risk, and symmetric crypto is never implied to be 
 - **cbom** — CycloneDX 1.6 Cryptographic Bill of Materials: a full inventory (vulnerable and post-quantum alike) with `algorithmProperties` and NIST quantum security levels. Validated against the CycloneDX 1.6 schema.
 - **plan** — an ordered Markdown migration plan (see [above](#migration-plan---format-plan)).
 - **agility** — how many places you'd have to edit (see [above](#crypto-agility---format-agility)).
-
-### JSON schema
-
-```jsonc
-{
-  "tool": "shorproof",
-  "version": "0.1.0",
-  "root": "/abs/scan/root",
-  "scanners": ["deps", "ast", "artifacts"],
-  "summary": { "critical": 0, "high": 2, "medium": 1, "review": 0, "safe": 1, "info": 0 },
-  "findings": [
-    {
-      "source": "ast",                // "deps" | "ast" | "artifact"
-      "ruleId": "jsonwebtoken/rs256",
-      "severity": "high",
-      "category": "signature",        // signature|kem|key-exchange|hash|symmetric|artifact
-      // Where this sits in a migration. Drives --format plan; also lets an
-      // agent tell a signer from a verifier, which the ruleId cannot.
-      "role": "sign",                 // verify|keygen|keystore|publish|sign|encrypt|inventory
-      // AST findings only, and only where an algorithm was chosen in code:
-      // where that choice lives, and therefore what changing it costs.
-      "agility": { "source": "module", "line": 4, "name": "SIGNING_ALG" },
-      // Present only for findings in test code. Never affects severity.
-      "context": "test",
-      "algorithm": "RS256",
-      "title": "…", "why": "…", "migration": "…",
-      "confidence": "high",           // high|medium|low
-      "lifetimeSensitive": true,
-      "location": { "file": "src/auth.ts", "line": 12, "column": 3 }
-      // source-specific: deps → package,range | ast → snippet | artifact → detail
-    }
-  ],
-  // Files that could not be analyzed — unparseable, or a traversal error.
-  // Reported, never silently dropped; empty array when none.
-  "skipped": [{ "file": "vendor/bundle.js", "reason": "analysis error: Duplicate declaration \"x\"" }]
-}
-```
-
-A file that can't be parsed, or whose AST traversal throws (e.g. a duplicate declaration in a vendored or concatenated bundle), is recorded in `skipped` and surfaced — in the text footer and this JSON array — **never silently dropped, and never aborting the scan.** One un-analyzable file must not hide the findings in the rest of the tree.
 
 ## Auditing live issuers (`shorproof oidc`)
 
@@ -336,6 +313,45 @@ piping is untouched, and it is skipped entirely when output is piped, in CI, or
 on `TERM=dumb`. Disable it with `--no-progress` or `SHORPROOF_PROGRESS=0`; force
 it on in a terminal that reports itself badly with `SHORPROOF_PROGRESS=1`; force
 the ASCII glyph set with `SHORPROOF_ASCII=1`.
+
+### JSON schema
+
+```jsonc
+{
+  "tool": "shorproof",
+  "version": "0.2.0",
+  "root": "/abs/scan/root",
+  "scanners": ["deps", "ast", "artifacts"],
+  "summary": { "critical": 0, "high": 2, "medium": 1, "review": 0, "safe": 1, "info": 0 },
+  "findings": [
+    {
+      "source": "ast",                // "deps" | "ast" | "artifact"
+      "ruleId": "jsonwebtoken/rs256",
+      "severity": "high",
+      "category": "signature",        // signature|kem|key-exchange|hash|symmetric|artifact
+      // Where this sits in a migration. Drives --format plan; also lets an
+      // agent tell a signer from a verifier, which the ruleId cannot.
+      "role": "sign",                 // verify|keygen|keystore|publish|sign|encrypt|inventory
+      // AST findings only, and only where an algorithm was chosen in code:
+      // where that choice lives, and therefore what changing it costs.
+      "agility": { "source": "module", "line": 4, "name": "SIGNING_ALG" },
+      // Present only for findings in test code. Never affects severity.
+      "context": "test",
+      "algorithm": "RS256",
+      "title": "…", "why": "…", "migration": "…",
+      "confidence": "high",           // high|medium|low
+      "lifetimeSensitive": true,
+      "location": { "file": "src/auth.ts", "line": 12, "column": 3 }
+      // source-specific: deps → package,range | ast → snippet | artifact → detail
+    }
+  ],
+  // Files that could not be analyzed — unparseable, or a traversal error.
+  // Reported, never silently dropped; empty array when none.
+  "skipped": [{ "file": "vendor/bundle.js", "reason": "analysis error: Duplicate declaration \"x\"" }]
+}
+```
+
+A file that can't be parsed, or whose AST traversal throws (e.g. a duplicate declaration in a vendored or concatenated bundle), is recorded in `skipped` and surfaced — in the text footer and this JSON array — **never silently dropped, and never aborting the scan.** One un-analyzable file must not hide the findings in the rest of the tree.
 
 ## Exit codes
 
