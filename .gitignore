@@ -21,3 +21,6 @@ npm-debug.log*
 # Editor
 *.tsbuildinfo
 coverage/
+
+# Demo GIF build intermediates (glyph atlas)
+scripts/demo/.work/

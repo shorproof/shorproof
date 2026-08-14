@@ -9,7 +9,7 @@
 [![dependencies](https://img.shields.io/badge/runtime%20deps-2-brightgreen.svg)](./package.json)
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/shorproof/shorproof/main/.github/shorproof-demo.gif" alt="shorproof scanning a Node.js project — finds RS256 JWTs and JWKS RSA keys, confirms ML-DSA usage as post-quantum safe" width="800">
+  <img src="https://raw.githubusercontent.com/shorproof/shorproof/main/.github/shorproof-demo.gif" alt="shorproof scanning a payments API: the progress band collapses as files are checked, then the report shows a critical RSA JWKS key, RS256 signing and verification, ML-DSA usage confirmed as already post-quantum, and dependencies stepped aside to inventory — followed by the ordered migration plan" width="820">
 </p>
 
 `shorproof` finds the **quantum-vulnerable cryptography** in your project — the RSA, ECDSA, ECDH and elliptic-curve usage that [Shor's algorithm](https://en.wikipedia.org/wiki/Shor%27s_algorithm) breaks once large-scale quantum computers arrive — and points you to the NIST post-quantum replacements (ML-KEM / FIPS 203, ML-DSA / FIPS 204).
