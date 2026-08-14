@@ -4,6 +4,9 @@ COMPETITORS.md
 # Local-only bootstrap doc: keep for milestone reference, don't commit
 KICKOFF-PROMPT.md
 
+# Local-only post-0.1 idea backlog — planning notes, don't commit
+ROADMAP-IDEAS.md
+
 # Build output
 dist/
 
