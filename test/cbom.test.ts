@@ -50,6 +50,58 @@ describe('cbom reporter', () => {
     });
   }
 
+  it('describes a MAC as a MAC, not as a cipher that encrypts', async () => {
+    // Found reviewing a real fintech CBOM: HS256 shares our `symmetric`
+    // category with AES, and the category-only mapping emitted it as a
+    // `block-cipher` whose cryptoFunctions were encrypt/decrypt. HMAC
+    // authenticates; it does not encrypt. A CBOM is read by people who know
+    // the difference, and it is the one document where a factual slip is
+    // least survivable.
+    const result = await scan({ root: fixture('ast-jsonwebtoken') });
+    const doc = JSON.parse(renderCbom(result)) as {
+      components: Array<{
+        name: string;
+        cryptoProperties: {
+          algorithmProperties: {
+            primitive: string;
+            curve?: string;
+            cryptoFunctions: string[];
+          };
+        };
+      }>;
+    };
+
+    const hmac = doc.components.find((c) => c.name.startsWith('HMAC'));
+    expect(hmac).toBeDefined();
+    const props = hmac!.cryptoProperties.algorithmProperties;
+    expect(props.primitive).toBe('mac');
+    expect(props.cryptoFunctions).toEqual(['tag', 'verify']);
+    expect(props.cryptoFunctions).not.toContain('encrypt');
+    expect(props.curve).toBeUndefined(); // HMAC has no curve
+  });
+
+  it('only calls a curve a curve', async () => {
+    // The old rule took whatever sat in parentheses, which read "HS256" out of
+    // `HMAC (HS256)` and "ES256, P-256" out of an ECDSA label — neither of
+    // which is a curve name a consumer could act on.
+    const named = /^(P-(224|256|384|521)|secp\d{3}[kr]\d|brainpoolP\d{3}[rt]\d|Curve25519|Curve448|Ed25519|Ed448|X25519|X448)$/i;
+
+    for (const name of ['ast-jsonwebtoken', 'ast-node-crypto', 'artifacts-jwks']) {
+      const result = await scan({ root: fixture(name) });
+      const doc = JSON.parse(renderCbom(result)) as {
+        components: Array<{
+          name: string;
+          cryptoProperties: { algorithmProperties: { curve?: string } };
+        }>;
+      };
+      for (const component of doc.components) {
+        const curve = component.cryptoProperties.algorithmProperties.curve;
+        if (curve === undefined) continue;
+        expect(curve, `${component.name} in ${name} claims curve "${curve}"`).toMatch(named);
+      }
+    }
+  });
+
   it('collapses identical assets and records occurrences and quantum levels', async () => {
     const result = await scan({ root: fixture('artifacts-jwks') });
     const doc = JSON.parse(renderCbom(result)) as {
