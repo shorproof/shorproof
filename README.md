@@ -29,6 +29,7 @@ npx shorproof ./api                # scan a specific directory
 npx shorproof --json               # stable machine-readable JSON
 npx shorproof --format sarif       # SARIF 2.1.0 for GitHub code scanning
 npx shorproof --format cbom        # CycloneDX 1.6 Cryptographic BOM
+npx shorproof --format plan        # ordered Markdown migration plan
 
 # CI gating
 npx shorproof --fail-on high       # exit 1 on any high+ finding
@@ -140,6 +141,7 @@ SHA-256 is never flagged as a risk, and symmetric crypto is never implied to be 
 - **json** — stable, documented schema (below); treat it as a public API.
 - **sarif** — SARIF 2.1.0 so GitHub code scanning renders findings on PRs. Severity maps to SARIF level and GitHub's `security-severity`; post-quantum/inventory findings are informational, not alerts.
 - **cbom** — CycloneDX 1.6 Cryptographic Bill of Materials: a full inventory (vulnerable and post-quantum alike) with `algorithmProperties` and NIST quantum security levels. Validated against the CycloneDX 1.6 schema.
+- **plan** — an ordered Markdown migration plan (see [above](#migration-plan---format-plan)).
 
 ### JSON schema
 
@@ -156,6 +158,9 @@ SHA-256 is never flagged as a risk, and symmetric crypto is never implied to be 
       "ruleId": "jsonwebtoken/rs256",
       "severity": "high",
       "category": "signature",        // signature|kem|key-exchange|hash|symmetric|artifact
+      // Where this sits in a migration. Drives --format plan; also lets an
+      // agent tell a signer from a verifier, which the ruleId cannot.
+      "role": "sign",                 // verify|keygen|keystore|publish|sign|encrypt|inventory
       "algorithm": "RS256",
       "title": "…", "why": "…", "migration": "…",
       "confidence": "high",           // high|medium|low
@@ -171,6 +176,40 @@ SHA-256 is never flagged as a risk, and symmetric crypto is never implied to be 
 ```
 
 A file that can't be parsed, or whose AST traversal throws (e.g. a duplicate declaration in a vendored or concatenated bundle), is recorded in `skipped` and surfaced — in the text footer and this JSON array — **never silently dropped, and never aborting the scan.** One un-analyzable file must not hide the findings in the rest of the tree.
+
+## Migration plan (`--format plan`)
+
+A findings list tells you *what*. It doesn't tell you *in what order* — and
+signature migration has an ordering trap that costs you an outage:
+
+> Switch your signer to ML-DSA before every verifier accepts it, and every
+> token in production is rejected.
+
+`--format plan` emits an ordered Markdown plan you can paste straight into an
+issue or a PR:
+
+```bash
+npx shorproof --format plan > MIGRATION.md
+```
+
+**Track A — signatures** is ordered, because of the trap above: teach every
+verifier both algorithms → create and publish the new key → switch signing →
+retire the classical key. Each step lists the exact sites, grouped by call
+shape, and carries a short recipe with its RFC/FIPS references.
+
+**Track B — encryption and key agreement** is *not* ordered: there's no
+deadlock to avoid, but the clock started when the traffic was recorded, not
+when you start migrating.
+
+The ordering is derived, not guessed. Every finding carries a `role`
+(`verify` / `keygen` / `keystore` / `publish` / `sign` / `encrypt` /
+`inventory`) — which is why `jsonwebtoken.sign` and `jsonwebtoken.verify` end
+up in different steps even though they share a rule id.
+
+What the plan will never do: invent effort estimates or timelines, drop a step
+because this repo happened to contain no evidence for it (your verifiers may
+live in another service), put an unresolved `review` finding into a confident
+step, or tell you to migrate something that is already `safe`.
 
 ## Scan progress
 

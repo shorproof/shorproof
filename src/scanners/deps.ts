@@ -70,6 +70,10 @@ export const depsScanner: Scanner = {
         ruleId: rule.id,
         severity: rule.severity,
         category: rule.category,
+        // A manifest entry is a capability, not a call site: it says the project
+        // *can* do this crypto, never that it does. It belongs in the inventory
+        // of a migration, not in any of its ordered steps.
+        role: 'inventory',
         algorithm: rule.algorithm,
         title: rule.title,
         why: rule.why,

@@ -1,4 +1,4 @@
-import type { AlgOutcome } from '../types.ts';
+import type { AlgOutcome, MigrationRole } from '../types.ts';
 
 /**
  * WebCrypto (`crypto.subtle.*`) knowledge base. Competing scanners have zero
@@ -26,18 +26,29 @@ const FAMILY: Readonly<Record<string, Family>> = {
 
 export type WebCryptoKind = 'keygen' | 'usage';
 
-/** subtle method → where the algorithm arg is, and whether the call confirms active usage. */
+/**
+ * subtle method → where the algorithm arg is, whether the call confirms active
+ * usage, and where it sits in a migration.
+ *
+ * `kind` and `role` answer different questions and deliberately do not
+ * collapse into one another: `kind` drives severity (is this a confirmed usage
+ * or bare key handling?), while `role` drives migration order (does this
+ * produce a signature, accept one, or agree a key?).
+ */
 export const WEBCRYPTO_METHODS: Readonly<
-  Record<string, { readonly algArgIndex: number; readonly kind: WebCryptoKind }>
+  Record<
+    string,
+    { readonly algArgIndex: number; readonly kind: WebCryptoKind; readonly role: MigrationRole }
+  >
 > = {
-  generateKey: { algArgIndex: 0, kind: 'keygen' },
-  importKey: { algArgIndex: 2, kind: 'keygen' },
-  sign: { algArgIndex: 0, kind: 'usage' },
-  verify: { algArgIndex: 0, kind: 'usage' },
-  deriveKey: { algArgIndex: 0, kind: 'usage' },
-  deriveBits: { algArgIndex: 0, kind: 'usage' },
-  encrypt: { algArgIndex: 0, kind: 'usage' },
-  decrypt: { algArgIndex: 0, kind: 'usage' },
+  generateKey: { algArgIndex: 0, kind: 'keygen', role: 'keygen' },
+  importKey: { algArgIndex: 2, kind: 'keygen', role: 'keygen' },
+  sign: { algArgIndex: 0, kind: 'usage', role: 'sign' },
+  verify: { algArgIndex: 0, kind: 'usage', role: 'verify' },
+  deriveKey: { algArgIndex: 0, kind: 'usage', role: 'encrypt' },
+  deriveBits: { algArgIndex: 0, kind: 'usage', role: 'encrypt' },
+  encrypt: { algArgIndex: 0, kind: 'usage', role: 'encrypt' },
+  decrypt: { algArgIndex: 0, kind: 'usage', role: 'encrypt' },
 };
 
 const SIG_MIGRATION = 'Move signing to ML-DSA (FIPS 204) via a PQC library until WebCrypto exposes it.';

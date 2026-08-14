@@ -4,7 +4,7 @@ import { statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { ScanResult, Severity } from './types.ts';
 import { SEVERITY_RANK } from './types.ts';
-import { renderText, renderJson, renderSarif, renderCbom } from './reporters/index.ts';
+import { renderText, renderJson, renderSarif, renderCbom, renderPlan } from './reporters/index.ts';
 import { REPORT_FORMATS, isReportFormat, type ReportFormat } from './reporters/index.ts';
 import {
   progressEnabled,
@@ -20,7 +20,8 @@ Usage:
   npx shorproof [dir] [options]
 
 Options:
-  --format <text|json|sarif|cbom>  output format (default: text)
+  --format <fmt>                   output format (default: text)
+                                   text | json | sarif | cbom | plan
   --json                           shorthand for --format json
   --fail-on <severity>             exit 1 if any finding is at or above
                                    <critical|high|medium|review>
@@ -51,6 +52,8 @@ function render(result: ScanResult, format: ReportFormat, color: boolean): strin
       return `${renderSarif(result)}\n`;
     case 'cbom':
       return `${renderCbom(result)}\n`;
+    case 'plan':
+      return `${renderPlan(result)}\n`;
     case 'text':
       return renderText(result, { color });
   }

@@ -12,14 +12,18 @@ export { scan, DEFAULT_SCANNERS } from './engine.ts';
 export type { ScanOptions } from './engine.ts';
 export type { ScanProgressEvent, ProgressListener } from './progress.ts';
 export { scanSource } from './scanners/ast.ts';
-export { renderText, renderJson } from './reporters/index.ts';
+export { renderText, renderJson, renderPlan } from './reporters/index.ts';
 export type { ReportFormat, TextReportOptions } from './reporters/index.ts';
+export { MIGRATION_ROLES } from './types.ts';
+export { RECIPES } from './rules/recipes.ts';
+export type { Recipe } from './rules/recipes.ts';
 export { depsScanner } from './scanners/deps.ts';
 export { DEP_RULES } from './rules/index.ts';
 export { VERSION } from './version.ts';
 export type {
   Severity,
   Category,
+  MigrationRole,
   Confidence,
   Rule,
   DepRule,

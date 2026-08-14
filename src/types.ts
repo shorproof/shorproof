@@ -46,6 +46,44 @@ export const CATEGORIES = [
 ] as const;
 export type Category = (typeof CATEGORIES)[number];
 
+// --- Migration role ------------------------------------------------------
+
+/**
+ * What a finding *does* in the crypto lifecycle. Severity says how bad
+ * something is; this says where it sits in a migration, which is a different
+ * question and the one a plan has to answer.
+ *
+ * It exists because signature migration has an ordering trap. Switching a
+ * signer to ML-DSA before every verifier accepts it rejects every token in
+ * production — so verifiers must move first, and a plan cannot work that out
+ * from severity, category or rule id alone. In particular, `jsonwebtoken.sign`
+ * and `jsonwebtoken.verify` produce the *same* rule id (`jsonwebtoken/rs256`),
+ * so the signer/verifier distinction has to be carried on the finding.
+ *
+ * - `verify`    — accepts a signature. Migrates first: accepting both algorithms
+ *                 breaks nothing and unblocks everything after it.
+ * - `keygen`    — creates or loads key material in code.
+ * - `keystore`  — key material at rest (a private-key file).
+ * - `publish`   — key material published for others to verify against
+ *                 (a JWKS entry, a certificate, a public key).
+ * - `sign`      — produces a signature. Migrates only once verifiers accept the
+ *                 new algorithm and the new key is published.
+ * - `encrypt`   — encryption or key agreement. A different clock entirely:
+ *                 no ordering constraint, but recorded ciphertext is already
+ *                 exposed to harvest-now-decrypt-later.
+ * - `inventory` — a dependency-manifest match. A capability, not a call site.
+ */
+export const MIGRATION_ROLES = [
+  'verify',
+  'keygen',
+  'keystore',
+  'publish',
+  'sign',
+  'encrypt',
+  'inventory',
+] as const;
+export type MigrationRole = (typeof MIGRATION_ROLES)[number];
+
 // --- Confidence ----------------------------------------------------------
 
 /**
@@ -101,6 +139,8 @@ export interface DepRule extends Rule {
  * argument dispatch in the rule data, not the engine.
  */
 export interface AstRule extends Rule {
+  /** Where this call sits in a migration — see {@link MigrationRole}. */
+  readonly role: MigrationRole;
   /** Module specifiers the export may come from, e.g. ['crypto', 'node:crypto']. */
   readonly modules: readonly string[];
   /** Exported function name(s) this rule matches, e.g. ['generateKeyPair', 'generateKeyPairSync']. */
@@ -144,6 +184,12 @@ export interface AlgOutcome {
 export interface JwtCallRule {
   readonly modules: readonly string[];
   readonly export: string;
+  /**
+   * Where this call sits in a migration. Carried here because the rule id
+   * cannot say it: `sign` and `verify` share a `ruleIdPrefix`, so both produce
+   * `jsonwebtoken/rs256` — and a migration plan has to move verifiers first.
+   */
+  readonly role: MigrationRole;
   readonly algArgIndex: number;
   /** If set, the alg is `options[algArgIndex][algOptionKey]`; if omitted, the arg itself is the alg. */
   readonly algOptionKey?: string;
@@ -170,6 +216,8 @@ interface FindingBase {
   readonly ruleId: string;
   readonly severity: Severity;
   readonly category: Category;
+  /** Where this sits in a migration — see {@link MigrationRole}. */
+  readonly role: MigrationRole;
   readonly algorithm: string;
   readonly title: string;
   readonly why: string;

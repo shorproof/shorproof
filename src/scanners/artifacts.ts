@@ -9,6 +9,7 @@ import {
   KEY_TYPES,
   QUANTUM_HORIZON,
   artifactLifetimeSensitive,
+  artifactRole,
   artifactSeverity,
   jwkKeyType,
 } from '../rules/artifacts.ts';
@@ -104,6 +105,7 @@ function makeFinding(input: FindingInput): ArtifactFinding {
     ruleId: `${ruleContextTag(context)}/${info.tag}`,
     severity,
     category: info.category,
+    role: artifactRole(context),
     algorithm: input.algorithm,
     title: titleFor(info.label, context),
     why: info.why + contextClause(context, input.certValidTo, pastHorizon),
@@ -170,6 +172,8 @@ function classifyPemBlock(
       ruleId: 'pem-enc/unknown',
       severity: 'review',
       category: 'artifact',
+      // A private key on disk, whatever algorithm it turns out to hold.
+      role: 'keystore',
       algorithm: 'unknown (encrypted)',
       title: 'Encrypted private key',
       why: 'An encrypted PEM private key is present; its algorithm cannot be determined statically without the passphrase. If it is RSA or an elliptic-curve key, it is Shor-breakable.',
@@ -291,6 +295,7 @@ function classifyJwk(jwk: Jwk, file: string, index: number): ArtifactFinding | n
       ruleId: AKP_SAFE.ruleId,
       severity: 'safe',
       category: 'signature',
+      role: artifactRole('jwks'),
       algorithm: jwk.alg ?? AKP_SAFE.algorithm,
       title: AKP_SAFE.title,
       why: AKP_SAFE.why,

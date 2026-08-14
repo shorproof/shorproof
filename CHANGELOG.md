@@ -9,6 +9,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`--format plan`** — an ordered Markdown migration plan, not another view of
+  the findings list. It exists because signature migration has an ordering trap
+  a findings list cannot express: switch a signer to ML-DSA before every
+  verifier accepts it, and every token in production is rejected.
+  - **Track A (signatures) is ordered** — teach every verifier both algorithms →
+    create and publish the new key → switch signing → retire the classical key.
+    All four steps are always printed, including any that matched nothing: this
+    scan sees one repository, and verifiers and key files routinely live
+    elsewhere, so "no sites found" must never read as "skip this step".
+  - **Track B (encryption and key agreement) is unordered but urgent** — no
+    deadlock to avoid, but recorded ciphertext is already exposed.
+  - Sites are grouped by call shape and algorithm with every location kept;
+    each step carries a short recipe with its RFC/FIPS references.
+  - Nothing `safe` is presented as work, nothing `review` is folded into a
+    confident step, and no effort estimates or timelines are invented.
+- **`role` on every finding** (`verify` | `keygen` | `keystore` | `publish` |
+  `sign` | `encrypt` | `inventory`) — an additive field in the JSON schema.
+  Severity says how bad something is; `role` says where it sits in a migration.
+  It has to live on the finding because the rule id cannot carry it:
+  `jsonwebtoken.sign` and `jsonwebtoken.verify` both emit
+  `jsonwebtoken/<alg>`, and those two belong in different steps. Rules declare
+  it as data, and a test fails if any rule or finding lacks one.
+- **`RECIPES`** — migration recipes as reviewed data in the rules layer, each
+  with references, so a recipe goes through the same review discipline as a
+  rule's `why` string.
+
 - **Scan progress display** — a band of cells in superposition that collapses
   into solid blocks as files are finished. Forward motion comes only from
   completed files (`done / total`); while the file total is still unknown

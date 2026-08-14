@@ -9,6 +9,7 @@ import type {
   Category,
   Confidence,
   JwtCallRule,
+  MigrationRole,
   Scanner,
   ScanContext,
   ScanReport,
@@ -39,6 +40,7 @@ interface FindingParts {
   readonly title: string;
   readonly severity: Severity;
   readonly category: Category;
+  readonly role: MigrationRole;
   readonly algorithm: string;
   readonly confidence: Confidence;
   readonly lifetimeSensitive: boolean;
@@ -66,6 +68,7 @@ function makeAstFinding(
     ruleId: parts.ruleId,
     severity: parts.severity,
     category: parts.category,
+    role: parts.role,
     algorithm: parts.algorithm,
     title: parts.title,
     why: parts.why,
@@ -136,6 +139,7 @@ function ruleParts(rule: AstRule): FindingParts {
     title: rule.title,
     severity: rule.severity,
     category: rule.category,
+    role: rule.role,
     algorithm: rule.algorithm,
     confidence: rule.confidence,
     lifetimeSensitive: rule.lifetimeSensitive,
@@ -163,12 +167,24 @@ const JWT_RULES: readonly JwtCallRule[] = [
   ...JOSE_RULES,
 ];
 
-function algParts(ruleIdPrefix: string, label: string, alg: string, outcome: AlgOutcome): FindingParts {
+/**
+ * The role is passed in rather than read from the algorithm outcome: one
+ * algorithm (RS256) means different work depending on whether the call signs
+ * with it or accepts it, and only the caller knows which.
+ */
+function algParts(
+  ruleIdPrefix: string,
+  label: string,
+  alg: string,
+  outcome: AlgOutcome,
+  role: MigrationRole,
+): FindingParts {
   return {
     ruleId: `${ruleIdPrefix}/${alg.toLowerCase()}`,
     title: `${label} — ${alg}`,
     severity: outcome.severity,
     category: outcome.category,
+    role,
     algorithm: outcome.algorithm,
     confidence: outcome.confidence,
     lifetimeSensitive: outcome.lifetimeSensitive,
@@ -183,6 +199,7 @@ function reviewParts(rule: JwtCallRule): FindingParts {
     title: rule.reviewTitle,
     severity: 'review',
     category: 'signature',
+    role: rule.role,
     algorithm: 'unresolved',
     confidence: 'low',
     lifetimeSensitive: false,
@@ -253,7 +270,14 @@ function analyzeJwt(
     if (seen.has(alg)) continue;
     seen.add(alg);
     const label = `${rule.ruleIdPrefix}.${rule.export}`;
-    findings.push(makeAstFinding(algParts(rule.ruleIdPrefix, label, alg, outcome), file, path.node, source));
+    findings.push(
+      makeAstFinding(
+        algParts(rule.ruleIdPrefix, label, alg, outcome, rule.role),
+        file,
+        path.node,
+        source,
+      ),
+    );
   }
 
   if (unresolvedAny && !resolvedAny) {
@@ -294,6 +318,8 @@ function joseReviewParts(): FindingParts {
     title: JOSE_BUILDER_REVIEW.title,
     severity: 'review',
     category: 'signature',
+    // A jose signing builder — a signer even when its algorithm is unresolved.
+    role: 'sign',
     algorithm: 'unresolved',
     confidence: 'low',
     lifetimeSensitive: false,
@@ -343,7 +369,9 @@ function analyzeJoseBuilder(
   const outcome = JWA_ALGS[alg];
   if (!outcome) return [makeAstFinding(joseReviewParts(), file, path.node, source)];
 
-  return [makeAstFinding(algParts('jose', 'jose signer', alg, outcome), file, path.node, source)];
+  return [
+    makeAstFinding(algParts('jose', 'jose signer', alg, outcome, 'sign'), file, path.node, source),
+  ];
 }
 
 // --- WebCrypto analyzer (crypto.subtle.*) -------------------------------
@@ -428,7 +456,14 @@ function analyzeWebCrypto(
   if (!outcome) return []; // AES / SHA / HMAC / PBKDF2 / HKDF — not Shor-relevant
 
   const label = `crypto.subtle.${callee.property.name}`;
-  return [makeAstFinding(algParts('webcrypto', label, algName, outcome), file, path.node, source)];
+  return [
+    makeAstFinding(
+      algParts('webcrypto', label, algName, outcome, rule.role),
+      file,
+      path.node,
+      source,
+    ),
+  ];
 }
 
 // --- scanner ------------------------------------------------------------

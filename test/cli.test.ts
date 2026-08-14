@@ -185,6 +185,13 @@ describe('CLI scan progress', () => {
     expect(res.status).toBe(130); // 128 + SIGINT, the exit the process would have had
   });
 
+  it('renders a migration plan with --format plan', () => {
+    const run = runCli([DEPS_BASIC, '--format', 'plan']);
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain('# Post-quantum migration plan');
+    expect(run.stdout).toContain('## Dependencies');
+  });
+
   it('does not treat --no-progress as a scan directory', () => {
     // The flag is stripped manually (parseArgs has no boolean negation), so it
     // must not survive into the positionals and be resolved as a path.

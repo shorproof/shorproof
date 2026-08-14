@@ -11,6 +11,7 @@ shorproof is auth/JWT/enterprise-first and built for correctness: detection is b
 - `npx shorproof . --json` — stable, documented JSON (best for programmatic/agent use).
 - `npx shorproof . --format sarif` — SARIF 2.1.0 for GitHub code scanning.
 - `npx shorproof . --format cbom` — CycloneDX 1.6 Cryptographic Bill of Materials.
+- `npx shorproof . --format plan` — an ordered Markdown migration plan (what to fix first, and why that order).
 - `npx shorproof . --fail-on high` — exit `1` on any finding at/above `high` (`--strict` = `--fail-on high`).
 - `npx shorproof . --no-progress` — suppress the interactive scan progress display.
 
@@ -25,6 +26,8 @@ An interactive terminal run animates scan progress, but it is written to **stder
 ## JSON output (stable schema)
 
 Top-level: `tool`, `version`, `root`, `scanners`, `summary` (counts per severity), `findings[]`, `skipped[]`.
+
+Each finding carries a `role` — `verify` | `keygen` | `keystore` | `publish` | `sign` | `encrypt` | `inventory` — saying where it sits in a migration. Use it to tell a signer from a verifier: the `ruleId` cannot, because `jsonwebtoken.sign` and `jsonwebtoken.verify` both emit `jsonwebtoken/<alg>`. Migration order matters: verifiers must accept the new algorithm **before** any signer switches to it, or every issued token is rejected. `--format plan` encodes that order.
 Each finding: `source` (`deps`|`ast`|`artifact`), `ruleId`, `severity` (`critical`|`high`|`medium`|`review`|`safe`|`info`), `category` (`signature`|`kem`|`key-exchange`|`hash`|`symmetric`|`artifact`), `algorithm`, `title`, `why`, `migration`, `confidence` (`high`|`medium`|`low`), `lifetimeSensitive`, `location` (`file`, `line`, `column`).
 `skipped[]`: files that could not be analyzed (`file`, `reason`) — surfaced, never silently dropped.
 

@@ -17,6 +17,7 @@ export const JSONWEBTOKEN_RULES = [
   {
     modules: ['jsonwebtoken'],
     export: 'sign',
+    role: 'sign',
     algArgIndex: 2,
     algOptionKey: 'algorithm',
     algIsArray: false,
@@ -29,6 +30,7 @@ export const JSONWEBTOKEN_RULES = [
   {
     modules: ['jsonwebtoken'],
     export: 'verify',
+    role: 'verify',
     algArgIndex: 2,
     algOptionKey: 'algorithms',
     algIsArray: true,
