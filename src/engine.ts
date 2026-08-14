@@ -1,11 +1,11 @@
-import { resolve } from 'node:path';
+import { dirname, resolve, sep } from 'node:path';
 import type { Finding, Scanner, ScanResult, Severity, SeverityCounts, SkippedFile } from './types.ts';
 import { SEVERITIES, SEVERITY_RANK } from './types.ts';
 import type { ProgressListener } from './progress.ts';
 import { depsScanner } from './scanners/deps.ts';
 import { astScanner } from './scanners/ast.ts';
 import { artifactsScanner } from './scanners/artifacts.ts';
-import { walkFiles, fileExtension } from './walk.ts';
+import { walkFiles, fileExtension, isTestPath } from './walk.ts';
 import { PACKAGES_BY_RULE_PREFIX } from './rules/index.ts';
 import { VERSION } from './version.ts';
 
@@ -77,7 +77,7 @@ function emptyCounts(): SeverityCounts {
  * severity that can never fail a build.
  */
 function supersedeConfirmedDependencies(findings: readonly Finding[]): Finding[] {
-  // Packages whose usage this scan actually saw, and what it saw.
+  // Packages whose usage this scan actually saw, and where it saw it.
   const confirmed = new Map<string, Finding[]>();
   for (const finding of findings) {
     if (finding.source !== 'ast') continue;
@@ -91,9 +91,19 @@ function supersedeConfirmedDependencies(findings: readonly Finding[]): Finding[]
 
   return findings.map((finding) => {
     if (finding.source !== 'deps') return finding;
-    const usages = confirmed.get(finding.package);
-    if (!usages || usages.length === 0) return finding;
     if (finding.severity === 'info') return finding;
+
+    // Only usage *under this manifest's own directory* counts. A monorepo has
+    // one manifest per package, and evidence from one package must never vouch
+    // for another: a service whose `jsonwebtoken` usage was never confirmed
+    // would otherwise be quietly downgraded because a sibling service uses the
+    // same library safely. A root manifest still absorbs everything beneath it,
+    // which is right — root dependencies are shared.
+    const scope = dirname(finding.location.file) + sep;
+    const usages = (confirmed.get(finding.package) ?? []).filter((usage) =>
+      usage.location.file.startsWith(scope),
+    );
+    if (usages.length === 0) return finding;
 
     const n = usages.length;
     const one = n === 1;
@@ -150,7 +160,8 @@ function planFiles(root: string, scanners: readonly Scanner[]): string[][] {
   return scanners.map((scanner) => {
     const wanted = new Set((scanner.extensions ?? []).map((e) => e.toLowerCase()));
     if (wanted.size === 0) return [];
-    return walked.filter((file) => wanted.has(fileExtension(file)));
+    const slice = walked.filter((file) => wanted.has(fileExtension(file)));
+    return scanner.matches ? slice.filter(scanner.matches) : slice;
   });
 }
 
@@ -214,8 +225,12 @@ export async function scan(options: ScanOptions): Promise<ScanResult> {
 
   // Reconcile across scanners before anything is counted or sorted: a manifest
   // claim yields to a confirmed call site, so the counts and the exit code
-  // reflect what the code does rather than what it could do.
-  const reconciled = supersedeConfirmedDependencies(findings);
+  // reflect what the code does rather than what it could do. Test code is
+  // marked in the same pass — one place that classifies a path, rather than
+  // every scanner remembering to.
+  const reconciled = supersedeConfirmedDependencies(findings).map((finding) =>
+    isTestPath(finding.location.file, root) ? { ...finding, context: 'test' as const } : finding,
+  );
   reconciled.sort(compareFindings);
   skipped.sort((a, b) => a.file.localeCompare(b.file));
 

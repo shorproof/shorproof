@@ -97,6 +97,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The dependency scanner now reads every manifest in the tree**, not only the
+  one at the scan root. A monorepo typically has no `package.json` at its top
+  level, so pointing shorproof at one reported *zero* dependencies while saying
+  nothing at all about the manifests beneath it. On a real fintech monorepo that
+  was nine manifests and fifteen findings, silently absent. Silent
+  under-reporting is the one failure mode this project refuses everywhere else —
+  it is why `skipped[]` exists — and here it was happening by design. A
+  malformed manifest is now reported as a skip rather than aborting the scan.
+- **In a monorepo, confirmed usage no longer crosses package boundaries.** A
+  manifest entry is superseded only by usage under its *own* directory. One
+  service's confirmed `jsonwebtoken` usage was downgrading the manifest of every
+  sibling that listed the same library — including services whose usage had
+  never been confirmed at all. A root manifest still absorbs everything beneath
+  it, which is correct: root dependencies are shared.
+- **Test code is marked, never re-scored.** Findings under `__tests__`, `test/`,
+  `spec/`, `e2e/`, `*.test.*` and the like carry `context: "test"` and are shown
+  as `[test code]`. Severity is deliberately unchanged — an RSA key generated in
+  a test is still RSA — but describing a throwaway test key as "exposed to
+  harvest-now-decrypt-later" is not a true sentence, and on a real scan two of
+  five `high` findings were exactly that. Re-scoring by path is a slope with no
+  bottom; marking is information without a claim.
+- **A SARIF rule descriptor no longer misdescribes half its results.**
+  `jsonwebtoken/hs256` is emitted by both signing and verifying, and the
+  descriptor took its title from whichever finding came first — labelling every
+  verify alert in GitHub as "jsonwebtoken.sign — HS256". Where a rule's findings
+  disagree on their title, the shared form is used.
 - **Confirmed usage now supersedes the manifest claim.** A dependency says what
   a project *can* do; a call site says what it *does*. When the AST scanner
   confirms usage of a package, its `deps` finding drops to `info` and the

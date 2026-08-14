@@ -261,6 +261,13 @@ interface FindingBase {
   readonly category: Category;
   /** Where this sits in a migration — see {@link MigrationRole}. */
   readonly role: MigrationRole;
+  /**
+   * Set when the finding is in test code. Never affects severity — an RSA key
+   * generated in a test is still RSA — but a reader weighing "harvest now,
+   * decrypt later" against a throwaway key in a unit test deserves to be told
+   * which one they are looking at.
+   */
+  readonly context?: 'test';
   readonly algorithm: string;
   readonly title: string;
   readonly why: string;
@@ -373,6 +380,13 @@ export interface Scanner {
    * of a tree (the `deps` manifest scan); it then receives no files.
    */
   readonly extensions?: readonly string[];
+  /**
+   * Narrows the extension match further, when a scanner wants specific files
+   * rather than a file type — `deps` wants every `package.json`, not every
+   * `.json`. Applied by the engine when it builds the slice, so the scanner's
+   * file count is exactly what it will process and progress stays truthful.
+   */
+  readonly matches?: (file: string) => boolean;
   scan(ctx: ScanContext): Promise<ScanReport> | ScanReport;
 }
 

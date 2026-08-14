@@ -88,7 +88,11 @@ export function renderText(result: ScanResult, options: TextReportOptions): stri
 
     for (const finding of group) {
       out.push(`    ${paint('bold', subject(finding))}  ${paint('dim', finding.algorithm)}`);
-      out.push(`      ${paint('dim', locationLine(finding, result.root))}`);
+      // The location says where; the marker says what kind of code it is, so a
+      // reader can weigh a throwaway key in a unit test for what it is.
+      const where = locationLine(finding, result.root);
+      const marker = finding.context === 'test' ? '  [test code]' : '';
+      out.push(`      ${paint('dim', where + marker)}`);
       out.push(`      ${finding.why}`);
       if (finding.migration) out.push(`      ${paint('dim', `→ ${finding.migration}`)}`);
       out.push('');

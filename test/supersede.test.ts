@@ -105,6 +105,37 @@ describe('the rule is self-limiting', () => {
   });
 });
 
+describe('in a monorepo', () => {
+  const MONOREPO = fixture('deps-monorepo');
+
+  it('finds every manifest, not only the one at the root', async () => {
+    // Found scanning a real fintech monorepo: the org root has no package.json,
+    // and the scan reported zero dependencies while saying nothing whatsoever
+    // about the nine manifests beneath it. Silent under-reporting is the one
+    // failure mode this tool refuses everywhere else — it is why `skipped[]`
+    // exists — and here it was doing it by design.
+    const { findings } = await scan({ root: MONOREPO });
+    const manifests = findings.filter((f) => f.source === 'deps');
+    expect(manifests).toHaveLength(2);
+    expect(new Set(manifests.map((f) => f.location.file)).size).toBe(2);
+  });
+
+  it('does not let one package vouch for another', async () => {
+    // The scoping this turned up: usage confirmed in one package had been
+    // downgrading the manifest of every *sibling* that listed the same library
+    // — including services whose usage was never confirmed at all.
+    const { findings } = await scan({ root: MONOREPO });
+    const byPackageDir = new Map(
+      findings
+        .filter((f) => f.source === 'deps')
+        .map((f) => [f.location.file.includes('unused') ? 'unused' : 'used', f]),
+    );
+
+    expect(byPackageDir.get('used')?.severity).toBe('info'); // its own usage is confirmed
+    expect(byPackageDir.get('unused')?.severity).toBe('high'); // nothing confirms this one
+  });
+});
+
 describe('it can only ever lower a severity', () => {
   it('never raises one, in any fixture', async () => {
     for (const root of [PQ_ONLY, CONFIRMED, MANIFEST_ONLY]) {

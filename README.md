@@ -82,14 +82,16 @@ Scanned /srv/api
 
 | Scanner | Looks at | How |
 | --- | --- | --- |
-| **deps** | `package.json` dependencies | curated knowledge base of crypto packages |
+| **deps** | **every** `package.json` in the tree | curated knowledge base of crypto packages — a monorepo with no root manifest is scanned, not silently skipped |
 | **ast** | JS/TS source | Babel AST, **binding-aware** — keys off the resolved import (any alias, `require`, namespace, dynamic `import()`), and confirms a vulnerable *usage* before reporting |
 | **artifacts** | JWKS/JWK, PEM keys, X.509 certs | parsed with native `node:crypto`; certs valid past ~2030 are elevated |
 | **oidc** | live OpenID Connect issuers | opt-in subcommand — discovery doc + `jwks_uri`, classified by the same code as a local JWKS |
 
 The AST scanner covers Node `crypto` (sign/verify, `generateKeyPair`, ECDH, DH, `publicEncrypt`/`privateDecrypt`), **WebCrypto** `crypto.subtle.*`, and the JWT stack — `jsonwebtoken`, `jose` (incl. the `SignJWT` builder) and `express-jwt` — resolving algorithm options by constant propagation and recognizing **ML-DSA-44/65/87 as already post-quantum**. Importing a crypto library is never, by itself, a finding.
 
-**Confirmed usage supersedes the manifest.** A dependency is a claim about what a project *can* do; a call site is a fact about what it *does*. When the source scanner confirms usage of a package, its manifest entry drops to `info` and the severity stays with the call sites that earned it — so a service signing only with ML-DSA-65 reports **nothing vulnerable**, instead of being told to "check which `alg` values you actually use" one line above a `safe` finding naming the one it uses. The entry is downgraded, never removed: the package is still installed, a file may have failed to parse, and absence of evidence isn't proof. Packages the scanner has no rules for — where there is no ground truth — are untouched.
+**Confirmed usage supersedes the manifest.** A dependency is a claim about what a project *can* do; a call site is a fact about what it *does*. When the source scanner confirms usage of a package, its manifest entry drops to `info` and the severity stays with the call sites that earned it — so a service signing only with ML-DSA-65 reports **nothing vulnerable**, instead of being told to "check which `alg` values you actually use" one line above a `safe` finding naming the one it uses. The entry is downgraded, never removed: the package is still installed, a file may have failed to parse, and absence of evidence isn't proof. Packages the scanner has no rules for — where there is no ground truth — are untouched, and in a monorepo evidence never crosses package boundaries: one service's confirmed usage cannot vouch for its sibling's manifest.
+
+**Test code is marked, never re-scored.** An RSA key generated in a unit test is still RSA, so the finding stands at its real severity — but calling a throwaway test key "exposed to harvest-now-decrypt-later" is a sentence that isn't true, and one untrue sentence costs a report its credibility. Findings under `__tests__`, `test/`, `spec/`, `e2e/`, `*.test.*` and friends carry `context: "test"` and are marked `[test code]` in the report. Re-scoring by path would be a slope with no bottom; a marker tells the reader what they need without the tool pretending to know more.
 
 ## GitHub Action (code scanning)
 
@@ -172,6 +174,8 @@ SHA-256 is never flagged as a risk, and symmetric crypto is never implied to be 
       // AST findings only, and only where an algorithm was chosen in code:
       // where that choice lives, and therefore what changing it costs.
       "agility": { "source": "module", "line": 4, "name": "SIGNING_ALG" },
+      // Present only for findings in test code. Never affects severity.
+      "context": "test",
       "algorithm": "RS256",
       "title": "…", "why": "…", "migration": "…",
       "confidence": "high",           // high|medium|low

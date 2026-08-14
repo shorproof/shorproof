@@ -79,12 +79,12 @@ function ruleName(id: string): string {
 }
 
 /** Build a SARIF rule descriptor from the first finding seen for its ruleId. */
-function ruleFromFinding(f: Finding): SarifRule {
+function ruleFromFinding(f: Finding, title: string): SarifRule {
   const securitySeverity = SECURITY_SEVERITY[f.severity];
   return {
     id: f.ruleId,
     name: ruleName(f.ruleId),
-    shortDescription: { text: f.title },
+    shortDescription: { text: title },
     fullDescription: { text: f.why },
     helpUri: HELP_URI,
     help: { text: f.migration ? `${f.why}\n\nMigration: ${f.migration}` : f.why },
@@ -105,12 +105,25 @@ function messageText(f: Finding): string {
 export function renderSarif(result: ScanResult): string {
   // De-duplicate rules by id, preserving first-seen metadata and assigning
   // each a stable index the results point back to.
+  // A rule descriptor describes every result that points at it, so a title
+  // taken from whichever finding happened to come first can misdescribe the
+  // rest: `jsonwebtoken/hs256` covers both signing and verifying, and calling
+  // the rule "jsonwebtoken.sign — HS256" mislabels every verify alert under it.
+  // Where the titles disagree, the shared part is used instead.
+  const titles = new Map<string, Set<string>>();
+  for (const f of result.findings) {
+    titles.set(f.ruleId, (titles.get(f.ruleId) ?? new Set()).add(f.title));
+  }
+
   const ruleIndex = new Map<string, number>();
   const rules: SarifRule[] = [];
   for (const f of result.findings) {
     if (ruleIndex.has(f.ruleId)) continue;
     ruleIndex.set(f.ruleId, rules.length);
-    rules.push(ruleFromFinding(f));
+    const shared = titles.get(f.ruleId);
+    const title =
+      shared && shared.size > 1 ? `${f.ruleId.split('/')[0]} — ${f.algorithm}` : f.title;
+    rules.push(ruleFromFinding(f, title));
   }
 
   const results = result.findings.map((f) => {
