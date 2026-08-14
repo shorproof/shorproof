@@ -11,7 +11,16 @@ shorproof is auth/JWT/enterprise-first and built for correctness: detection is b
 - `npx shorproof . --json` — stable, documented JSON (best for programmatic/agent use).
 - `npx shorproof . --format sarif` — SARIF 2.1.0 for GitHub code scanning.
 - `npx shorproof . --format cbom` — CycloneDX 1.6 Cryptographic Bill of Materials.
+- `npx shorproof . --format plan` — an ordered Markdown migration plan (what to fix first, and why that order).
+- `npx shorproof . --format agility` — a crypto-agility report: how many distinct places you would have to edit to change every algorithm choice.
+- `npx shorproof oidc <issuer-url>...` — audit live OpenID Connect issuers (discovery document + JWKS + advertised signing algorithms).
 - `npx shorproof . --fail-on high` — exit `1` on any finding at/above `high` (`--strict` = `--fail-on high`).
+- `npx shorproof . --no-progress` — suppress the interactive scan progress display.
+- `npx shorproof . --ignore <dir>` — skip a directory name anywhere in the tree (repeatable). node_modules, .git, dist and framework build/cache dirs (.next, .nuxt, .output, .svelte-kit, .turbo, .cache, coverage, …) are always skipped; "build" and "out" are not, since they are real source in some projects.
+
+**Network:** `oidc` is the only command that makes an outbound request, and it fetches only URLs given to it on the command line. Every other invocation — including the default scan — is entirely offline.
+
+An interactive terminal run animates scan progress, but it is written to **stderr** and is skipped automatically when output is piped or `CI` is set — so **stdout only ever contains the report**. Parse stdout; nothing else is mixed into it.
 
 ## Exit codes
 
@@ -22,12 +31,19 @@ shorproof is auth/JWT/enterprise-first and built for correctness: detection is b
 ## JSON output (stable schema)
 
 Top-level: `tool`, `version`, `root`, `scanners`, `summary` (counts per severity), `findings[]`, `skipped[]`.
-Each finding: `source` (`deps`|`ast`|`artifact`), `ruleId`, `severity` (`critical`|`high`|`medium`|`review`|`safe`|`info`), `category` (`signature`|`kem`|`key-exchange`|`hash`|`symmetric`|`artifact`), `algorithm`, `title`, `why`, `migration`, `confidence` (`high`|`medium`|`low`), `lifetimeSensitive`, `location` (`file`, `line`, `column`).
+
+Each finding: `source` (`deps`|`ast`|`artifact`), `ruleId`, `severity` (`critical`|`high`|`medium`|`review`|`safe`|`info`), `category` (`signature`|`kem`|`key-exchange`|`hash`|`symmetric`|`artifact`), `role`, `algorithm`, `title`, `why`, `migration`, `confidence` (`high`|`medium`|`low`), `lifetimeSensitive`, `location` (`file`, `line`, `column`).
+
+`role` — `verify` | `keygen` | `keystore` | `publish` | `sign` | `encrypt` | `inventory` — says where a finding sits in a migration. Use it to tell a signer from a verifier: the `ruleId` cannot, because `jsonwebtoken.sign` and `jsonwebtoken.verify` both emit `jsonwebtoken/<alg>`. Order matters — verifiers must accept the new algorithm **before** any signer switches to it, or every issued token is rejected. `--format plan` encodes that order.
+
+`context` — `"test"` when the finding is in test code (`__tests__`, `test/`, `spec/`, `e2e/`, `*.test.*`). It never affects severity or exit codes: an RSA key in a test is still RSA. Use it to weigh urgency, not to filter risk.
+
+`agility` (AST findings only) — `{ source, line, name }` where source is `inline` | `local` | `module` | `imported` | `config` | `dynamic` — says where the algorithm choice is written, and therefore what changing it costs. It is not a severity and never affects exit codes. Findings with no algorithm choice in code (dependencies, key files) carry none.
 `skipped[]`: files that could not be analyzed (`file`, `reason`) — surfaced, never silently dropped.
 
 ## What it scans
 
-- Dependencies (`deps`): `package.json` against a curated knowledge base of crypto packages.
+- Dependencies (`deps`): **every** `package.json` in the tree (a monorepo with no root manifest is scanned, not skipped) against a curated knowledge base of crypto packages. When the source scanner confirms usage of a package, its manifest entry drops to `info` (inventory) and the severity stays with the confirmed call sites — so a service using only ML-DSA reports nothing vulnerable. Packages the scanner has no rules for are untouched.
 - Source (`ast`): Babel AST, binding-aware. Node `crypto` (sign/verify, `generateKeyPair`, `createECDH`, Diffie-Hellman, `publicEncrypt`/`privateDecrypt`), WebCrypto `crypto.subtle.*` (RSA/ECDSA/ECDH/Ed25519), and the JWT stack (`jsonwebtoken`, `jose` including the `SignJWT` builder, `express-jwt`). Algorithm options are resolved by best-effort constant propagation. `ML-DSA-44/65/87` is recognized as post-quantum (`safe`).
 - Artifacts (`artifacts`): JWKS/JWK (`kty: RSA|EC` → finding; `kty: AKP` → safe, RFC 9964), PEM private/public keys, and X.509 certificates (parsed natively with `node:crypto`; certs valid past ~2030 are elevated).
 

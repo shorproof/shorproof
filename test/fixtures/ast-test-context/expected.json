@@ -1,0 +1,23 @@
+{
+  "_comment": [
+    "Test code is marked, never re-scored. Both findings below are true: RSA is",
+    "RSA wherever it is written. What differs is the claim around it — telling",
+    "somebody a throwaway key in a unit test is 'exposed to harvest-now-decrypt-",
+    "later' is a sentence that is not true, and a security engineer who reads one",
+    "stops trusting the rest of the report.",
+    "",
+    "Severity is deliberately identical to what it would be in production code:",
+    "re-scoring by path is a slope with no bottom ('this is test-like too'), and",
+    "the marker gives a reader what they need without the tool pretending to know",
+    "more than it does."
+  ],
+  "findings": [
+    { "source": "ast", "ruleId": "jsonwebtoken/rs256", "severity": "high", "file": "src/auth.js" },
+    {
+      "source": "ast",
+      "ruleId": "crypto/generate-keypair-rsa",
+      "severity": "high",
+      "file": "src/__tests__/auth.test.js"
+    }
+  ]
+}

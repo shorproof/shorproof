@@ -20,6 +20,8 @@ export const JWT_MIDDLEWARE_RULES = [
   {
     modules: ['express-jwt'],
     export: 'expressjwt',
+    // Middleware that accepts tokens is a verifier: it moves first in a migration.
+    role: 'verify',
     algArgIndex: 0,
     algOptionKey: 'algorithms',
     algIsArray: true,

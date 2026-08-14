@@ -1,0 +1,387 @@
+import type { Finding, MigrationRole, ScanResult, Severity } from '../types.ts';
+import { RECIPES, type Recipe } from '../rules/recipes.ts';
+import { locationUri } from './paths.ts';
+
+/**
+ * The migration plan reporter — Markdown, ordered, and honest about what it
+ * does and does not know.
+ *
+ * Every other reporter answers "what did you find". This one answers "in what
+ * order do I fix it", which is a different question and the one that actually
+ * gets a migration started. It exists because signature migration has an
+ * ordering trap that a findings list cannot express: switch a signer to ML-DSA
+ * before every verifier accepts it, and every token in production is rejected.
+ * Verifiers first, then the published key, then signing, then retirement.
+ *
+ * The plan is built from two facts each finding already carries — its
+ * {@link MigrationRole} and its category — never from guesswork:
+ *
+ * - **Track A (signatures)** is *ordered*, because of the trap above.
+ * - **Track B (encryption and key agreement)** is *unordered but urgent*: there
+ *   is no deadlock to avoid, but traffic recorded today is decrypted the day
+ *   the classical half falls.
+ *
+ * Things this reporter deliberately does not do: invent effort estimates or
+ * timelines; pad the plan with steps that have no work in them; fold a
+ * `review` finding into a confident step; or list anything already
+ * post-quantum as work to do.
+ */
+
+/** Repo-relative, forward-slashed, so a plan reads (and diffs) the same everywhere. */
+function locationOf(finding: Finding, root: string): string {
+  const file = locationUri(finding.location.file, root);
+  const test = finding.context === 'test' ? ' _(test code)_' : '';
+  if (finding.location.line) return `${file}:${finding.location.line}${test}`;
+  // Several artifacts can share one location with no line to tell them apart —
+  // four keys in one JWKS, most obviously. Without their detail the plan would
+  // list the same URL four times and name none of the keys you have to rotate.
+  if (finding.source === 'artifact' && finding.detail) return `${file} — ${finding.detail}${test}`;
+  return `${file}${test}`;
+}
+
+/**
+ * Findings that belong to the encryption track. Role carries most of it; the
+ * category catches key *material* whose purpose is key establishment — an
+ * X25519 key file, or an RSA key pair, whose dominant use this tool classifies
+ * as encryption rather than signing.
+ */
+function isEncryptionTrack(finding: Finding): boolean {
+  return (
+    finding.role === 'encrypt' || finding.category === 'kem' || finding.category === 'key-exchange'
+  );
+}
+
+interface Step {
+  readonly title: string;
+  /** Why this step sits where it does in the order. */
+  readonly rationale: string;
+  readonly roles: readonly MigrationRole[];
+  readonly recipe: Recipe;
+}
+
+/**
+ * Track A, in the only order that does not break production.
+ *
+ * All four steps are printed whenever this track applies, including any that
+ * matched nothing. That is deliberate and it is a correctness point, not
+ * padding: a scanner sees a repository, not a system. Verifiers commonly live
+ * in another service and signing keys commonly live outside version control, so
+ * "no sites found" means "not visible here", never "not required". Dropping the
+ * key-material step because no key file was committed would produce a plan that
+ * tells you to switch signing to a key nobody ever created.
+ *
+ * The last step matches no role at all — nothing in a codebase *is* a
+ * retirement — so it never claims to have found sites.
+ */
+const SIGNATURE_STEPS: readonly Step[] = [
+  {
+    title: 'Teach every verifier both algorithms',
+    rationale:
+      'First, because it is the only step that breaks nothing: a verifier that accepts both the classical and the post-quantum algorithm still accepts every token in flight today. Until this is deployed everywhere, switching any signer rejects live traffic.',
+    roles: ['verify'],
+    recipe: RECIPES['dual-alg-verify']!,
+  },
+  {
+    title: 'Create and publish the new key material',
+    rationale:
+      'Relying parties check signatures against published key material, so the new key has to be reachable before anything signs with it. Publishing an extra key changes no behaviour on its own.',
+    roles: ['keygen', 'keystore', 'publish'],
+    recipe: RECIPES['dual-key-jwks']!,
+  },
+  {
+    title: 'Switch signing',
+    rationale:
+      'Only now. Every verifier accepts the new algorithm and can find the new key, so this step is a rollout rather than a cutover.',
+    roles: ['sign'],
+    recipe: RECIPES['switch-signing']!,
+  },
+  {
+    title: 'Retire the classical key',
+    rationale:
+      'Last, and not immediately: tokens signed with the old key stay valid until they expire, so verifiers must keep accepting it until the longest of them is gone.',
+    roles: [],
+    recipe: RECIPES['retire-classical']!,
+  },
+];
+
+/** One line of a step: a call shape and algorithm, with every place it occurs. */
+interface Group {
+  readonly label: string;
+  readonly algorithm: string;
+  readonly severity: Severity;
+  readonly locations: readonly string[];
+}
+
+/**
+ * Collapse findings into one entry per (call shape, algorithm), with every
+ * location under it. A project with forty identical signing sites should read
+ * as one thing to change in forty places, not forty separate problems — and
+ * nothing is truncated, so nothing is hidden.
+ */
+function group(findings: readonly Finding[], root: string): Group[] {
+  const groups = new Map<
+    string,
+    { label: string; algorithm: string; severity: Severity; locations: string[] }
+  >();
+  for (const finding of findings) {
+    const key = `${finding.title}\u0000${finding.algorithm}`;
+    const existing = groups.get(key);
+    const location = locationOf(finding, root);
+    if (existing) {
+      existing.locations.push(location);
+    } else {
+      groups.set(key, {
+        label: finding.title,
+        algorithm: finding.algorithm,
+        severity: finding.severity,
+        locations: [location],
+      });
+    }
+  }
+  return [...groups.values()]
+    .map((g) => ({ ...g, locations: [...g.locations].sort() }))
+    .sort((a, b) => b.locations.length - a.locations.length || a.label.localeCompare(b.label));
+}
+
+interface GroupOptions {
+  /** What one entry is called. A manifest entry is a package, not a call site. */
+  readonly noun?: string;
+  /** Show each entry's verdict — needed where one section mixes severities. */
+  readonly withSeverity?: boolean;
+}
+
+function renderGroups(out: string[], groups: readonly Group[], options: GroupOptions = {}): void {
+  const noun = options.noun ?? 'site';
+  for (const g of groups) {
+    const n = g.locations.length;
+    const verdict = options.withSeverity ? ` · ${g.severity}` : '';
+    out.push(`- **${g.label}** — \`${g.algorithm}\`${verdict} · ${n} ${noun}${n === 1 ? '' : 's'}`);
+    for (const location of g.locations) out.push(`  - \`${location}\``);
+  }
+  out.push('');
+}
+
+function renderRecipe(out: string[], recipe: Recipe): void {
+  out.push(`<details><summary><strong>How — ${recipe.title}</strong></summary>`);
+  out.push('');
+  for (const step of recipe.steps) out.push(`- ${step}`);
+  out.push('');
+  if (recipe.code) {
+    out.push('```' + (recipe.language ?? ''));
+    out.push(recipe.code);
+    out.push('```');
+    out.push('');
+  }
+  out.push('References:');
+  for (const reference of recipe.references) out.push(`- ${reference}`);
+  out.push('');
+  out.push('</details>');
+  out.push('');
+}
+
+function countLine(n: number, singular: string, plural = `${singular}s`): string {
+  return `${n} ${n === 1 ? singular : plural}`;
+}
+
+/**
+ * How many distinct places a step's work actually touches. Several call sites
+ * reading one shared constant are one edit, not several — the difference
+ * between "ten sites" and "ten changes" is what a step is really asking for,
+ * and it is the number somebody sizing this work needs.
+ *
+ * Only counted where the scan can point at the definition. Values from
+ * configuration need no edit, and imported or computed ones cannot be located,
+ * so a step containing only those reports no count rather than a wrong one.
+ */
+function editPoints(findings: readonly Finding[], root: string): number | null {
+  const points = new Set<string>();
+  let locatable = false;
+  for (const finding of findings) {
+    if (finding.source !== 'ast') continue;
+    const agility = finding.agility;
+    if (!agility || agility.source === 'config') continue;
+    if (agility.source === 'imported' || agility.source === 'dynamic') continue;
+    locatable = true;
+    points.add(`${locationUri(finding.location.file, root)}:${agility.line ?? finding.location.line ?? 0}`);
+  }
+  return locatable ? points.size : null;
+}
+
+/** Render a scan result as an ordered Markdown migration plan. */
+export function renderPlan(result: ScanResult): string {
+  const { root } = result;
+
+  // Inventory is separated *first*, before severity is looked at. A dependency
+  // is a capability rather than a call site whatever its severity, and the
+  // sections below describe call sites: a `review` package sorted by severity
+  // would be told "the algorithm could not be resolved statically", which never
+  // happened to it, and a `safe` one would be listed as an already-migrated
+  // "site" in a file with no line. Severity partitions what is left.
+  const inventory = result.findings.filter((f) => f.role === 'inventory');
+  const inCode = result.findings.filter((f) => f.role !== 'inventory');
+
+  const done = inCode.filter((f) => f.severity === 'safe');
+  const unconfirmed = inCode.filter((f) => f.severity === 'review');
+  const actionable = inCode.filter((f) => f.severity !== 'safe' && f.severity !== 'review');
+
+  const encryption = actionable.filter(isEncryptionTrack);
+  const signatures = actionable.filter((f) => !isEncryptionTrack(f));
+
+  const out: string[] = [];
+  out.push('# Post-quantum migration plan');
+  out.push('');
+  out.push(`Project: \`${root}\`  `);
+  out.push(`Generated by shorproof v${result.version}`);
+  out.push('');
+
+  const summary = [
+    countLine(actionable.length, 'finding to act on', 'findings to act on'),
+    `${done.length} already safe`,
+    `${unconfirmed.length} needing a human look`,
+  ].join(' · ');
+  out.push(summary);
+  out.push('');
+
+  // Worth saying up front rather than leaving somebody to notice it halfway
+  // down: a finding in a test is still real, but "harvest now, decrypt later"
+  // means something different for a throwaway key in a unit test.
+  const inTests = actionable.filter((f) => f.context === 'test').length;
+  if (inTests > 0) {
+    const verb = inTests === 1 ? 'is' : 'are';
+    out.push(
+      `> ${inTests} of these ${verb} in test code, marked below. They are real usages and still need changing, but weigh their urgency accordingly — a key generated in a unit test protects nothing.`,
+    );
+    out.push('');
+  }
+
+  if (actionable.length === 0) {
+    out.push('---');
+    out.push('');
+    out.push(
+      'Nothing to migrate: no confirmed quantum-vulnerable cryptography was found. The sections below record what was checked.',
+    );
+    out.push('');
+  }
+
+  // --- Track A ---------------------------------------------------------
+  if (signatures.length > 0) {
+    out.push('---');
+    out.push('');
+    out.push('## Track A — Signatures');
+    out.push('');
+    out.push(
+      'Signature migration has an ordering constraint, and it is the reason this plan exists: a verifier that only knows the old algorithm rejects every token signed with the new one. Do these in order — each step is safe to deploy on its own, which is what makes the sequence work.',
+    );
+    out.push('');
+
+    SIGNATURE_STEPS.forEach((step, index) => {
+      const findings = signatures.filter((f) => step.roles.includes(f.role));
+      // A step that matches roles reports its site count; the closing step
+      // matches none by nature and must not imply it looked and found nothing.
+      const matchesRoles = step.roles.length > 0;
+      const edits = editPoints(findings, root);
+      const count = matchesRoles ? ` · ${countLine(findings.length, 'site')}` : '';
+      // "10 sites · 7 edit points" is a materially different amount of work
+      // from "10 sites", and it is the half people plan around.
+      const cost =
+        edits !== null && edits !== findings.length ? ` · ${countLine(edits, 'edit point')}` : '';
+      out.push(`### Step ${index + 1} · ${step.title}${count}${cost}`);
+      out.push('');
+      out.push(step.rationale);
+      out.push('');
+      if (findings.length > 0) {
+        renderGroups(out, group(findings, root));
+      } else if (matchesRoles) {
+        out.push(
+          '_Nothing here matched in this project. That does not mean the step can be skipped: this scan sees one repository, and verifiers, key files and JWKS endpoints routinely live elsewhere. Find them, then do this step there._',
+        );
+        out.push('');
+      }
+      renderRecipe(out, step.recipe);
+    });
+
+    // Anything in the signature track whose role isn't claimed by a step.
+    const claimed = new Set(SIGNATURE_STEPS.flatMap((s) => s.roles));
+    const unplaced = signatures.filter((f) => !claimed.has(f.role));
+    if (unplaced.length > 0) {
+      out.push('### Also in the signature track');
+      out.push('');
+      out.push('These are signature-related but do not belong to a specific step in the order.');
+      out.push('');
+      renderGroups(out, group(unplaced, root));
+    }
+  }
+
+  // --- Track B ---------------------------------------------------------
+  if (encryption.length > 0) {
+    out.push('---');
+    out.push('');
+    out.push(`## Track B — Encryption and key agreement · ${countLine(encryption.length, 'site')}`);
+    out.push('');
+    out.push(
+      'No ordering constraint here — and no reason to wait either. Recorded ciphertext is already exposed: it is decrypted the day the classical half falls, so the clock on this track started when the traffic was captured, not when you start migrating. Begin with whatever protects data that has to stay secret for years.',
+    );
+    out.push('');
+    out.push(
+      'Key material appears here when its dominant use is encryption or key agreement rather than signing — an RSA key pair, an X25519 key file. If one of these keys is in fact a signing key, it belongs to Track A, Step 2.',
+    );
+    out.push('');
+    renderGroups(out, group(encryption, root));
+    renderRecipe(out, RECIPES['hybrid-kex']!);
+  }
+
+  // --- Already done ----------------------------------------------------
+  if (done.length > 0) {
+    out.push('---');
+    out.push('');
+    out.push(`## Already safe ✓ · ${countLine(done.length, 'site')}`);
+    out.push('');
+    out.push(
+      'Post-quantum (ML-DSA / ML-KEM), or symmetric and so not broken by Shor’s algorithm at all. No action needed — and nothing here should be "migrated".',
+    );
+    out.push('');
+    renderGroups(out, group(done, root));
+  }
+
+  // --- Review ----------------------------------------------------------
+  if (unconfirmed.length > 0) {
+    out.push('---');
+    out.push('');
+    out.push(`## Needs a human look · ${countLine(unconfirmed.length, 'site')}`);
+    out.push('');
+    out.push(
+      'The algorithm could not be resolved statically, so these are deliberately left out of the ordered steps above rather than guessed at. Resolve each one and it joins the step its answer puts it in.',
+    );
+    out.push('');
+    renderGroups(out, group(unconfirmed, root));
+  }
+
+  // --- Inventory -------------------------------------------------------
+  if (inventory.length > 0) {
+    out.push('---');
+    out.push('');
+    out.push(`## Dependencies · ${countLine(inventory.length, 'package')}`);
+    out.push('');
+    out.push(
+      'Crypto-capable packages in the manifest, with the verdict for each. A dependency is a capability, not a call site — it is listed for inventory and carries no step of its own, whatever its severity. Where the code actually uses one, that usage appears in a track above.',
+    );
+    out.push('');
+    renderGroups(out, group(inventory, root), { noun: 'package', withSeverity: true });
+  }
+
+  if (result.skipped.length > 0) {
+    out.push('---');
+    out.push('');
+    out.push(`## Not analyzed · ${countLine(result.skipped.length, 'file')}`);
+    out.push('');
+    out.push('These files could not be parsed, so this plan says nothing about them.');
+    out.push('');
+    for (const skip of result.skipped) {
+      const file = locationUri(skip.file, root);
+      out.push(`- \`${file}\` — ${skip.reason}`);
+    }
+    out.push('');
+  }
+
+  return out.join('\n');
+}

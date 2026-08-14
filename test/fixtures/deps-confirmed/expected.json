@@ -1,0 +1,20 @@
+{
+  "_comment": [
+    "Confirmed usage supersedes a manifest claim — and the rule is self-limiting.",
+    "",
+    "`jsonwebtoken` is confirmed at a real RS256 call site, so the call site",
+    "keeps the `high` and the manifest entry drops to `info`: one risk, counted",
+    "once, at the place that can actually be fixed.",
+    "",
+    "`node-forge` is the control. The AST scanner has no rules for it, so no",
+    "usage can ever be confirmed, so there is no ground truth to supersede",
+    "anything with — and its entry must keep exactly the severity it had. A",
+    "regression that downgraded every dependency once any package was confirmed",
+    "would show up right here."
+  ],
+  "findings": [
+    { "source": "ast", "ruleId": "jsonwebtoken/rs256", "severity": "high", "file": "src/auth.js" },
+    { "source": "deps", "ruleId": "deps/jsonwebtoken", "severity": "info", "package": "jsonwebtoken" },
+    { "source": "deps", "ruleId": "deps/node-forge", "severity": "review", "package": "node-forge" }
+  ]
+}

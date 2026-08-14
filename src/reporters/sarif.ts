@@ -1,4 +1,4 @@
-import { relative } from 'node:path';
+import { locationUri, isRemoteLocation } from './paths.ts';
 import { sep } from 'node:path';
 import type { Finding, ScanResult, Severity } from '../types.ts';
 
@@ -56,8 +56,17 @@ interface SarifRule {
 
 /** Normalize a path to a forward-slash relative URI for SARIF artifactLocation. */
 function toUri(file: string, root: string): string {
-  const rel = relative(root, file) || file;
-  return rel.split(sep).join('/');
+  return locationUri(file, root);
+}
+
+/**
+ * A SARIF artifactLocation. Local files are relative to `SRCROOT`; a remote
+ * location is already an absolute URI and must not be given a base id, or a
+ * consumer would resolve it against the repository root.
+ */
+function artifactLocation(file: string, root: string): Record<string, string> {
+  const uri = toUri(file, root);
+  return isRemoteLocation(file) ? { uri } : { uri, uriBaseId: 'SRCROOT' };
 }
 
 /** A PascalCase-ish rule name from the id, e.g. "jsonwebtoken/rs256" -> "JsonwebtokenRs256". */
@@ -70,12 +79,12 @@ function ruleName(id: string): string {
 }
 
 /** Build a SARIF rule descriptor from the first finding seen for its ruleId. */
-function ruleFromFinding(f: Finding): SarifRule {
+function ruleFromFinding(f: Finding, title: string): SarifRule {
   const securitySeverity = SECURITY_SEVERITY[f.severity];
   return {
     id: f.ruleId,
     name: ruleName(f.ruleId),
-    shortDescription: { text: f.title },
+    shortDescription: { text: title },
     fullDescription: { text: f.why },
     helpUri: HELP_URI,
     help: { text: f.migration ? `${f.why}\n\nMigration: ${f.migration}` : f.why },
@@ -96,12 +105,25 @@ function messageText(f: Finding): string {
 export function renderSarif(result: ScanResult): string {
   // De-duplicate rules by id, preserving first-seen metadata and assigning
   // each a stable index the results point back to.
+  // A rule descriptor describes every result that points at it, so a title
+  // taken from whichever finding happened to come first can misdescribe the
+  // rest: `jsonwebtoken/hs256` covers both signing and verifying, and calling
+  // the rule "jsonwebtoken.sign — HS256" mislabels every verify alert under it.
+  // Where the titles disagree, the shared part is used instead.
+  const titles = new Map<string, Set<string>>();
+  for (const f of result.findings) {
+    titles.set(f.ruleId, (titles.get(f.ruleId) ?? new Set()).add(f.title));
+  }
+
   const ruleIndex = new Map<string, number>();
   const rules: SarifRule[] = [];
   for (const f of result.findings) {
     if (ruleIndex.has(f.ruleId)) continue;
     ruleIndex.set(f.ruleId, rules.length);
-    rules.push(ruleFromFinding(f));
+    const shared = titles.get(f.ruleId);
+    const title =
+      shared && shared.size > 1 ? `${f.ruleId.split('/')[0]} — ${f.algorithm}` : f.title;
+    rules.push(ruleFromFinding(f, title));
   }
 
   const results = result.findings.map((f) => {
@@ -119,7 +141,7 @@ export function renderSarif(result: ScanResult): string {
       locations: [
         {
           physicalLocation: {
-            artifactLocation: { uri: toUri(f.location.file, result.root), uriBaseId: 'SRCROOT' },
+            artifactLocation: artifactLocation(f.location.file, result.root),
             ...region,
           },
         },
@@ -145,9 +167,12 @@ export function renderSarif(result: ScanResult): string {
             rules,
           },
         },
-        originalUriBaseIds: {
-          SRCROOT: { uri: pathToFileUri(result.root) },
-        },
+        // Declared only when something actually references it. An all-remote
+        // run (`shorproof oidc`) has no local root, and `file://https://…`
+        // would be a malformed URI in a document that must validate.
+        ...(result.findings.some((f) => !isRemoteLocation(f.location.file))
+          ? { originalUriBaseIds: { SRCROOT: { uri: pathToFileUri(result.root) } } }
+          : {}),
         results,
       },
     ],

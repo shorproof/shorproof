@@ -1,7 +1,7 @@
 import { styleText } from 'node:util';
-import { relative } from 'node:path';
 import type { Finding, ScanResult, Severity } from '../types.ts';
 import { SEVERITIES } from '../types.ts';
+import { locationLabel } from './paths.ts';
 
 type Format = Parameters<typeof styleText>[0];
 
@@ -48,7 +48,7 @@ function subject(finding: Finding): string {
 
 /** Where a finding points, relative to the scan root when possible. */
 function locationLine(finding: Finding, root: string): string {
-  const file = relative(root, finding.location.file) || finding.location.file;
+  const file = locationLabel(finding.location.file, root);
   const line = finding.location.line;
   return line ? `${file}:${line}` : file;
 }
@@ -88,7 +88,11 @@ export function renderText(result: ScanResult, options: TextReportOptions): stri
 
     for (const finding of group) {
       out.push(`    ${paint('bold', subject(finding))}  ${paint('dim', finding.algorithm)}`);
-      out.push(`      ${paint('dim', locationLine(finding, result.root))}`);
+      // The location says where; the marker says what kind of code it is, so a
+      // reader can weigh a throwaway key in a unit test for what it is.
+      const where = locationLine(finding, result.root);
+      const marker = finding.context === 'test' ? '  [test code]' : '';
+      out.push(`      ${paint('dim', where + marker)}`);
       out.push(`      ${finding.why}`);
       if (finding.migration) out.push(`      ${paint('dim', `→ ${finding.migration}`)}`);
       out.push('');
@@ -115,7 +119,7 @@ function appendSkipped(
   const n = result.skipped.length;
   out.push(`  ${paint('yellow', `⚠ ${n} file${n === 1 ? '' : 's'} could not be analyzed`)}`);
   for (const s of result.skipped) {
-    const file = relative(result.root, s.file) || s.file;
+    const file = locationLabel(s.file, result.root);
     out.push(`      ${paint('dim', `${file} — ${s.reason}`)}`);
   }
   out.push('');

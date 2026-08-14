@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { relative, sep } from 'node:path';
 import type { Category, Finding, ScanResult, Severity } from '../types.ts';
+import { locationUri } from './paths.ts';
 
 /**
  * CycloneDX 1.6 CBOM (Cryptographic Bill of Materials) reporter.
@@ -35,6 +35,35 @@ const FUNCTIONS: Readonly<Record<Category, readonly string[]>> = {
   artifact: ['unknown'],
 };
 
+/**
+ * HMAC shares our `symmetric` category with AES, but the two are not the same
+ * kind of thing and a CBOM is read by people who know that. A MAC authenticates;
+ * it does not encrypt. Emitting `HS256` as a block cipher whose functions are
+ * encrypt/decrypt is a factual error in a compliance document — the one place
+ * this tool can least afford one.
+ */
+const IS_MAC = /^HMAC\b/i;
+
+/** The CycloneDX shape of an algorithm: what kind of primitive, and what it does. */
+function algorithmShape(
+  category: Category,
+  algorithm: string,
+): { readonly primitive: string; readonly cryptoFunctions: readonly string[] } {
+  if (category === 'symmetric' && IS_MAC.test(algorithm)) {
+    return { primitive: 'mac', cryptoFunctions: ['tag', 'verify'] };
+  }
+  return { primitive: PRIMITIVE[category], cryptoFunctions: FUNCTIONS[category] };
+}
+
+/**
+ * Named elliptic curves. `curve` is only meaningful for curve-based algorithms,
+ * so it is matched against real curve names rather than taken from whatever
+ * happens to sit in parentheses — that read `HS256` out of `HMAC (HS256)` and
+ * `ES256, P-256` out of an ECDSA label, neither of which is a curve.
+ */
+const CURVE =
+  /\b(P-(?:224|256|384|521)|secp\d{3}[kr]\d|brainpoolP\d{3}[rt]\d|Curve25519|Curve448|Ed25519|Ed448|X25519|X448)\b/i;
+
 /** NIST PQC security categories for the post-quantum algorithms we positively detect. */
 const NIST_LEVEL: ReadonlyArray<readonly [RegExp, number]> = [
   [/ML-DSA-87|ML-KEM-1024|SLH-DSA-\w*256/i, 5],
@@ -61,7 +90,7 @@ function quantumLevel(f: Finding): number | undefined {
 
 /** Pull a parameter-set id (e.g. "2048", "65") or a curve (e.g. "P-256") out of the algorithm label. */
 function algorithmParams(algorithm: string): { parameterSetIdentifier?: string; curve?: string } {
-  const curve = /\(([^)]+)\)/.exec(algorithm)?.[1];
+  const curve = CURVE.exec(algorithm)?.[1];
   // Parameter sets are numeric (2048, 256, 65) — avoids mis-reading "Diffie-Hellman".
   const size = /-(\d+)$/.exec(algorithm)?.[1];
   return {
@@ -71,7 +100,7 @@ function algorithmParams(algorithm: string): { parameterSetIdentifier?: string; 
 }
 
 function toLocation(file: string, root: string): string {
-  return (relative(root, file) || file).split(sep).join('/');
+  return locationUri(file, root);
 }
 
 interface Occurrence {
@@ -121,10 +150,10 @@ export function renderCbom(result: ScanResult): string {
       cryptoProperties: {
         assetType: 'algorithm',
         algorithmProperties: {
-          primitive: PRIMITIVE[asset.category],
+          primitive: algorithmShape(asset.category, asset.algorithm).primitive,
           ...algorithmParams(asset.algorithm),
           executionEnvironment: 'software-plain-ram',
-          cryptoFunctions: [...FUNCTIONS[asset.category]],
+          cryptoFunctions: [...algorithmShape(asset.category, asset.algorithm).cryptoFunctions],
           ...(level !== undefined ? { nistQuantumSecurityLevel: level } : {}),
         },
       },

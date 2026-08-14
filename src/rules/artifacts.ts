@@ -14,7 +14,7 @@
  * private-key file, a certificate valid past the quantum horizon) is confirmed
  * long-lived material, so it lands above bare key generation — never below.
  */
-import type { Category, Confidence, Severity } from '../types.ts';
+import type { Category, Confidence, MigrationRole, Severity } from '../types.ts';
 
 /**
  * The date past which a still-valid classical certificate is treated as
@@ -33,6 +33,23 @@ export type ShorClass = 'rsa' | 'ec';
 
 /** Where a key was found. Drives the lifetime/HNDL escalation. */
 export type ArtifactContext = 'private-key' | 'public-key' | 'jwks' | 'certificate';
+
+/**
+ * Where a piece of key material sits in a migration. Published material (a JWKS
+ * entry, a certificate, a public key) is what relying parties check signatures
+ * against, so it has to carry the new key *before* anything starts signing with
+ * it; a private key on disk is the material being replaced.
+ */
+export function artifactRole(context: ArtifactContext): MigrationRole {
+  switch (context) {
+    case 'private-key':
+      return 'keystore';
+    case 'public-key':
+    case 'jwks':
+    case 'certificate':
+      return 'publish';
+  }
+}
 
 /**
  * What we know about a detected key once its algorithm is identified — the

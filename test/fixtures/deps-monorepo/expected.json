@@ -1,0 +1,36 @@
+{
+  "_comment": [
+    "A monorepo, with no manifest at its root — the shape that used to make the",
+    "deps scanner report nothing at all while saying nothing about the manifests",
+    "it never opened. Both packages' manifests must be found.",
+    "",
+    "And evidence must not travel between packages. `used` has a confirmed RS256",
+    "call site, so its manifest entry drops to inventory. `unused` depends on the",
+    "same library with nothing confirming what it does with it, so its entry",
+    "keeps its severity. A sibling's safe usage vouching for a package nobody",
+    "checked is exactly the kind of quiet wrong answer this tool exists to avoid.",
+    "",
+    "Both deps entries share a ruleId and package name and differ only in",
+    "severity — which is precisely the distinction under test."
+  ],
+  "findings": [
+    {
+      "source": "ast",
+      "ruleId": "jsonwebtoken/rs256",
+      "severity": "high",
+      "file": "packages/used/src/sign.js"
+    },
+    {
+      "source": "deps",
+      "ruleId": "deps/jsonwebtoken",
+      "severity": "info",
+      "package": "jsonwebtoken"
+    },
+    {
+      "source": "deps",
+      "ruleId": "deps/jsonwebtoken",
+      "severity": "high",
+      "package": "jsonwebtoken"
+    }
+  ]
+}

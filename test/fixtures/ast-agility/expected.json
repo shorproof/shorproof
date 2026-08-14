@@ -1,0 +1,26 @@
+{
+  "_comment": [
+    "One file per crypto-agility level. Every one of these is an equally",
+    "quantum-vulnerable jsonwebtoken.sign — the point of the fixture is that",
+    "migrating them costs wildly different amounts, which is what --format",
+    "agility measures.",
+    "",
+    "module.mjs deliberately breaks the usual one-(ruleId,file)-per-fixture",
+    "rule: its two call sites share a single definition, and that collapse from",
+    "two sites to one edit point is the whole metric. The exact counts are",
+    "asserted in test/agility.test.ts, which this signature-set comparison",
+    "cannot express.",
+    "",
+    "alg-config.mjs holds an exported algorithm constant and no usage, so it",
+    "correctly produces nothing: an algorithm name alone is not a finding."
+  ],
+  "findings": [
+    { "source": "ast", "ruleId": "jsonwebtoken/rs256", "severity": "high", "file": "inline.mjs" },
+    { "source": "ast", "ruleId": "jsonwebtoken/ps384", "severity": "high", "file": "inline.mjs" },
+    { "source": "ast", "ruleId": "jsonwebtoken/es256", "severity": "high", "file": "local.mjs" },
+    { "source": "ast", "ruleId": "jsonwebtoken/rs512", "severity": "high", "file": "module.mjs" },
+    { "source": "ast", "ruleId": "jsonwebtoken/review", "severity": "review", "file": "config.mjs" },
+    { "source": "ast", "ruleId": "jsonwebtoken/review", "severity": "review", "file": "dynamic.mjs" },
+    { "source": "ast", "ruleId": "jsonwebtoken/review", "severity": "review", "file": "imported.mjs" }
+  ]
+}

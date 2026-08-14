@@ -25,6 +25,7 @@ export const JOSE_RULES = [
   {
     modules: ['jose'],
     export: 'generateKeyPair',
+    role: 'keygen',
     algArgIndex: 0,
     algIsArray: false,
     ruleIdPrefix: 'jose',

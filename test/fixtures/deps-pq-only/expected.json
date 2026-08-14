@@ -1,0 +1,24 @@
+{
+  "_comment": [
+    "The philosophy proof, end to end. A service that signs only with ML-DSA-65",
+    "and lists `jose` in its manifest must produce a report containing nothing",
+    "vulnerable at all.",
+    "",
+    "This is the case that was previously untested: test/fixtures/ast-jose/",
+    "proves the AST half — ML-DSA usage comes back safe — but it has no",
+    "package.json, so the combination a real project actually hits was never",
+    "checked. Before confirmed usage superseded the manifest claim, this exact",
+    "project produced a `review` finding telling a fully post-quantum service to",
+    "'check which alg values you actually use', on the line above a `safe`",
+    "finding naming the algorithm it uses. That is the import guilt this tool",
+    "criticises in other scanners.",
+    "",
+    "`deps/jose` remains present at `info`: the package is installed, a file",
+    "could have failed to parse, and absence of evidence is not proof. It is",
+    "inventory — and `info` can never fail a build."
+  ],
+  "findings": [
+    { "source": "ast", "ruleId": "jose/ml-dsa-65", "severity": "safe", "file": "src/sign.mjs" },
+    { "source": "deps", "ruleId": "deps/jose", "severity": "info", "package": "jose" }
+  ]
+}
