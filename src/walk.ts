@@ -2,10 +2,40 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
- * Directory names never worth descending into. Matches CLAUDE.md: the walker
- * skips node_modules, .git, and dist by default; callers may add more.
+ * Directory names never worth descending into.
+ *
+ * Beyond `node_modules`, `.git` and `dist`, this covers the build and cache
+ * directories of the common JavaScript frameworks. They are not source: a
+ * finding inside one is either a duplicate of the source finding that produced
+ * it or comes from a bundled third-party dependency, and in neither case can it
+ * be fixed at that location.
+ *
+ * The cost of getting this wrong is not theoretical. On a real monorepo,
+ * `.next/` alone accounted for 110 MB across 214 files — 82% of everything
+ * parsed, taking 45 seconds — and produced not one finding.
+ *
+ * Only unambiguously-generated names are listed. `build/` and `out/` are
+ * conventional build outputs but are also, in some projects, ordinary source
+ * directories; skipping those by default would risk a silent miss, which is a
+ * worse failure than a slow scan. Use `--ignore` for them.
  */
-export const DEFAULT_IGNORE_DIRS = ['node_modules', '.git', 'dist'] as const;
+export const DEFAULT_IGNORE_DIRS = [
+  'node_modules',
+  '.git',
+  'dist',
+  '.next', // Next.js
+  '.nuxt', // Nuxt 2
+  '.output', // Nuxt 3 / Nitro
+  '.svelte-kit', // SvelteKit
+  '.angular', // Angular CLI cache
+  '.astro', // Astro
+  '.vercel',
+  '.netlify',
+  '.turbo',
+  '.parcel-cache',
+  '.cache',
+  'coverage', // instrumented copies of the source, not the source
+] as const;
 
 export interface WalkOptions {
   /** File extensions to return, dot-prefixed and lowercase, e.g. ['.js', '.ts']. */

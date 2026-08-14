@@ -236,6 +236,18 @@ export interface JwtCallRule {
   readonly algArgIndex: number;
   /** If set, the alg is `options[algArgIndex][algOptionKey]`; if omitted, the arg itself is the alg. */
   readonly algOptionKey?: string;
+  /**
+   * The algorithm the library uses when the option is simply absent, where the
+   * library documents and enforces one. Only set this from the library's own
+   * source, never from an assumption: it turns silence into a positive finding,
+   * and a wrong default would be a confident lie.
+   *
+   * Staying quiet on these is not neutral. A service that signs with the safe
+   * default produces no confirmed usage at all, so its manifest entry keeps
+   * full severity — the report then warns about a library whose actual use in
+   * that codebase is provably fine.
+   */
+  readonly defaultAlg?: string;
   readonly algIsArray: boolean;
   /** ruleId prefix (`<prefix>/<alg>`) and review-finding metadata. */
   readonly ruleIdPrefix: string;

@@ -132,7 +132,8 @@ describe('the count', () => {
     const safe = all.filter((f) => f.severity === 'safe');
     expect(safe.length).toBeGreaterThan(0);
 
-    expect(report).toContain(`${safe.length} of which is already on a safe algorithm`);
+    const verb = safe.length === 1 ? 'is' : 'are';
+    expect(report).toContain(`${safe.length} of which ${verb} already on a safe algorithm`);
     expect(report).toContain('counting only the');
     // Every safe site is still listed — the agility picture is complete even
     // though the headline is scoped to work.

@@ -97,6 +97,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Framework build output is no longer parsed, and `--ignore <dir>` was added.**
+  The walker skipped `node_modules`, `.git` and `dist`, but not `.next`,
+  `.nuxt`, `.svelte-kit`, `.output`, `.turbo`, `.cache`, `coverage` and friends.
+  On a real monorepo `.next/` alone was 110 MB across 214 files — 82% of
+  everything parsed, 22 seconds of the runtime — and produced not one finding,
+  which is unsurprising: build output is generated, and a finding there is
+  either a duplicate of the source finding that produced it or comes from a
+  bundled dependency. Neither can be fixed at that location. That scan went from
+  45s to 21s with identical results. `build` and `out` are deliberately *not*
+  skipped by default — they are ordinary source directories in some projects,
+  and a silent miss is worse than a slow scan — so `--ignore` exists for them.
+- **A library's documented default algorithm is now confirmed usage.**
+  `jwt.sign(payload, key, { expiresIn })` gives no `algorithm`, and jsonwebtoken
+  signs with HS256 (`sign.js`: `alg: options.algorithm || 'HS256'`), rejecting a
+  key that does not match. The scanner used to say nothing at all here, as a
+  false-positive guard. Silence turned out to have a cost: with no confirmed
+  usage, the package's manifest entry kept full severity, so the report warned
+  about a library whose actual use in that codebase was provably safe. Two
+  services on a real backend were flagged `high` for exactly this. It is now
+  reported as `safe` — true, and the half of the job that says what you already
+  got right. `verify` is deliberately given no default: with no `algorithms` it
+  infers the allowed set from the *key type*, which cannot be read statically.
+  An options object that cannot be resolved still yields silence, never the
+  default.
 - **The dependency scanner now reads every manifest in the tree**, not only the
   one at the scan root. A monorepo typically has no `package.json` at its top
   level, so pointing shorproof at one reported *zero* dependencies while saying

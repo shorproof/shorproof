@@ -28,6 +28,8 @@ export interface ScanOptions {
   readonly root: string;
   /** Override the scanner set (e.g. for tests or `--scanner` filtering). */
   readonly scanners?: readonly Scanner[];
+  /** Extra directory names to skip, on top of {@link DEFAULT_IGNORE_DIRS}. */
+  readonly ignoreDirs?: readonly string[];
   /**
    * Receives progress events while the scan runs. Purely observational — the
    * result is identical whether or not anyone is listening.
@@ -150,12 +152,16 @@ function compareFindings(a: Finding, b: Finding): number {
  * and the per-scanner file counts are known *before* any scanning begins —
  * which is what lets progress quote a real denominator instead of inventing one.
  */
-function planFiles(root: string, scanners: readonly Scanner[]): string[][] {
+function planFiles(
+  root: string,
+  scanners: readonly Scanner[],
+  ignoreDirs: readonly string[] | undefined,
+): string[][] {
   const union = new Set<string>();
   for (const scanner of scanners) {
     for (const ext of scanner.extensions ?? []) union.add(ext.toLowerCase());
   }
-  const walked = union.size > 0 ? walkFiles(root, { extensions: [...union] }) : [];
+  const walked = union.size > 0 ? walkFiles(root, { extensions: [...union], ignoreDirs }) : [];
 
   return scanners.map((scanner) => {
     const wanted = new Set((scanner.extensions ?? []).map((e) => e.toLowerCase()));
@@ -180,7 +186,7 @@ export async function scan(options: ScanOptions): Promise<ScanResult> {
   signal?.throwIfAborted();
   emit?.({ kind: 'scan-start', scanners: scanners.map((s) => s.name) });
 
-  const plan = planFiles(root, scanners);
+  const plan = planFiles(root, scanners, options.ignoreDirs);
   const totalFiles = plan.reduce((sum, files) => sum + files.length, 0);
   emit?.({ kind: 'discovered', files: totalFiles });
 

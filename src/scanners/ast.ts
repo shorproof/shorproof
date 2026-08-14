@@ -280,6 +280,40 @@ function reviewParts(rule: JwtCallRule, reason: Resolution): FindingParts {
   };
 }
 
+/**
+ * The finding for a call that relies on its library's default algorithm. The
+ * algorithm is as confirmed as an explicit one — the library enforces it — so
+ * the outcome comes from the same JWA table, with the wording saying where the
+ * value came from rather than implying it was written down.
+ */
+function defaultAlgFindings(
+  rule: JwtCallRule,
+  path: NodePath<t.CallExpression>,
+  file: string,
+  source: string,
+): AstFinding[] {
+  const alg = rule.defaultAlg;
+  if (alg === undefined) return [];
+  const outcome = JWA_ALGS[alg];
+  if (!outcome) return [];
+
+  const parts = algParts(rule.ruleIdPrefix, `${rule.ruleIdPrefix}.${rule.export}`, alg, outcome, rule.role, {
+    source: 'inline',
+  });
+  return [
+    makeAstFinding(
+      {
+        ...parts,
+        title: `${parts.title} (library default)`,
+        why: `${outcome.why} No algorithm option was given, and ${rule.ruleIdPrefix} defaults to ${alg}.`,
+      },
+      file,
+      path.node,
+      source,
+    ),
+  ];
+}
+
 /** The options object of a JWT call, resolved through a const binding if needed. */
 function optionsObject(
   path: NodePath<t.CallExpression>,
@@ -302,17 +336,29 @@ function analyzeJwt(
   if (!rule) return [];
 
   const arg = path.node.arguments[rule.algArgIndex];
-  // No arg, or a callback in the options slot — nothing to confirm (jsonwebtoken
-  // defaults to safe HS256). Stay quiet.
-  if (!arg || arg.type === 'FunctionExpression' || arg.type === 'ArrowFunctionExpression') return [];
+
+  // Omitting the option is itself an answer where the library documents a
+  // default. `jsonwebtoken.sign` signs with HS256 and rejects a key that does
+  // not match, so this is a confirmed symmetric usage, not an unknown — and
+  // reporting it is what stops the manifest entry for a provably-safe service
+  // from keeping full severity for want of any confirmed usage at all.
+  const optionsAbsent =
+    !arg || arg.type === 'FunctionExpression' || arg.type === 'ArrowFunctionExpression';
+  if (optionsAbsent) {
+    return rule.defaultAlg ? defaultAlgFindings(rule, path, file, source) : [];
+  }
 
   let algNode: t.Node;
   if (rule.algOptionKey !== undefined) {
     // Options-object mode (jsonwebtoken): the alg is a key of an options object.
     const obj = optionsObject(path, arg);
-    if (!obj) return []; // unresolvable non-object (e.g. a callback var) — avoid a false positive
+    // An options object we cannot see into says nothing either way — it may
+    // well carry an algorithm. Silence here, never the default.
+    if (!obj) return [];
     const found = objectProperty(obj, rule.algOptionKey);
-    if (!found) return []; // no algorithm key → default → nothing to confirm
+    if (!found) {
+      return rule.defaultAlg ? defaultAlgFindings(rule, path, file, source) : [];
+    }
     algNode = found;
   } else {
     // Direct-arg mode (jose generateKeyPair): the argument itself is the alg.

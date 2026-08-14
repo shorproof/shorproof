@@ -34,6 +34,8 @@ Options:
   --fail-on <severity>             exit 1 if any finding is at or above
                                    <critical|high|medium|review>
   --strict                         shorthand for --fail-on high
+  --ignore <dir>                   skip a directory name anywhere in the tree
+                                   (repeatable; adds to the defaults below)
   --no-color                       disable colored output
   --no-progress                    disable the scan progress display
   --version, -v                    print version
@@ -42,6 +44,12 @@ Options:
 Scans dependency manifests, JS/TS source (AST), and key/cert artifacts
 (JWKS/PEM/X.509). SARIF 2.1.0 output feeds GitHub code scanning; CBOM is
 CycloneDX 1.6. Exit codes: 0 clean/reported, 1 threshold met, 2 usage/IO error.
+
+Always skipped: node_modules, .git, dist, and the framework build/cache
+directories (.next, .nuxt, .output, .svelte-kit, .angular, .astro, .vercel,
+.netlify, .turbo, .parcel-cache, .cache, coverage). "build" and "out" are NOT
+skipped by default — they are real source in some projects — so pass
+--ignore build if they are output in yours.
 
   oidc   Audit live OpenID Connect issuers: reads each issuer's discovery
          document and JWKS, and classifies the published keys and advertised
@@ -100,6 +108,7 @@ try {
       json: { type: 'boolean', default: false },
       strict: { type: 'boolean', default: false },
       'fail-on': { type: 'string' },
+      ignore: { type: 'string', multiple: true },
       version: { type: 'boolean', short: 'v', default: false },
       help: { type: 'boolean', short: 'h', default: false },
     },
@@ -191,6 +200,7 @@ async function runScan(): Promise<ScanResult> {
   const { scan } = await import('./engine.ts');
   return scan({
     root,
+    ignoreDirs: values.ignore,
     onProgress: progress ? (event) => progress.update(event) : undefined,
   });
 }

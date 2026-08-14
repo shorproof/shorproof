@@ -42,7 +42,17 @@ npx shorproof --strict             # shorthand for --fail-on high
 # Display
 npx shorproof --no-progress        # no scan progress display
 npx shorproof --no-color           # no ANSI color
+
+# Scope
+npx shorproof --ignore build       # skip a directory name (repeatable)
 ```
+
+`node_modules`, `.git`, `dist` and the framework build/cache directories
+(`.next`, `.nuxt`, `.output`, `.svelte-kit`, `.angular`, `.astro`, `.vercel`,
+`.netlify`, `.turbo`, `.parcel-cache`, `.cache`, `coverage`) are always skipped —
+build output is generated code, and a finding there can't be fixed at that
+location. `build` and `out` are **not** skipped by default, since they're real
+source in some projects; pass `--ignore` if they're output in yours.
 
 Or add it as a dev dependency:
 
@@ -90,6 +100,8 @@ Scanned /srv/api
 The AST scanner covers Node `crypto` (sign/verify, `generateKeyPair`, ECDH, DH, `publicEncrypt`/`privateDecrypt`), **WebCrypto** `crypto.subtle.*`, and the JWT stack — `jsonwebtoken`, `jose` (incl. the `SignJWT` builder) and `express-jwt` — resolving algorithm options by constant propagation and recognizing **ML-DSA-44/65/87 as already post-quantum**. Importing a crypto library is never, by itself, a finding.
 
 **Confirmed usage supersedes the manifest.** A dependency is a claim about what a project *can* do; a call site is a fact about what it *does*. When the source scanner confirms usage of a package, its manifest entry drops to `info` and the severity stays with the call sites that earned it — so a service signing only with ML-DSA-65 reports **nothing vulnerable**, instead of being told to "check which `alg` values you actually use" one line above a `safe` finding naming the one it uses. The entry is downgraded, never removed: the package is still installed, a file may have failed to parse, and absence of evidence isn't proof. Packages the scanner has no rules for — where there is no ground truth — are untouched, and in a monorepo evidence never crosses package boundaries: one service's confirmed usage cannot vouch for its sibling's manifest.
+
+**A documented default counts as confirmed usage.** `jwt.sign(payload, key, { expiresIn })` names no algorithm, and jsonwebtoken signs with HS256 — its own `sign.js` reads `alg: options.algorithm || 'HS256'`, and it rejects a key that doesn't match. That's reported `safe`, not passed over: staying silent means nothing confirms the package, so its manifest entry keeps full severity and the report warns about a library whose real use is provably fine. `verify` gets no such treatment — without `algorithms` it infers the set from the *key type*, which can't be read statically.
 
 **Test code is marked, never re-scored.** An RSA key generated in a unit test is still RSA, so the finding stands at its real severity — but calling a throwaway test key "exposed to harvest-now-decrypt-later" is a sentence that isn't true, and one untrue sentence costs a report its credibility. Findings under `__tests__`, `test/`, `spec/`, `e2e/`, `*.test.*` and friends carry `context: "test"` and are marked `[test code]` in the report. Re-scoring by path would be a slope with no bottom; a marker tells the reader what they need without the tool pretending to know more.
 

@@ -16,6 +16,7 @@ shorproof is auth/JWT/enterprise-first and built for correctness: detection is b
 - `npx shorproof oidc <issuer-url>...` — audit live OpenID Connect issuers (discovery document + JWKS + advertised signing algorithms).
 - `npx shorproof . --fail-on high` — exit `1` on any finding at/above `high` (`--strict` = `--fail-on high`).
 - `npx shorproof . --no-progress` — suppress the interactive scan progress display.
+- `npx shorproof . --ignore <dir>` — skip a directory name anywhere in the tree (repeatable). node_modules, .git, dist and framework build/cache dirs (.next, .nuxt, .output, .svelte-kit, .turbo, .cache, coverage, …) are always skipped; "build" and "out" are not, since they are real source in some projects.
 
 **Network:** `oidc` is the only command that makes an outbound request, and it fetches only URLs given to it on the command line. Every other invocation — including the default scan — is entirely offline.
 

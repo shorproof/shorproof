@@ -20,6 +20,12 @@ export const JSONWEBTOKEN_RULES = [
     role: 'sign',
     algArgIndex: 2,
     algOptionKey: 'algorithm',
+    // jsonwebtoken's own sign.js: `alg: options.algorithm || 'HS256'`. The
+    // library then rejects a key that does not match, so working code which
+    // omits the option really is signing with HS256 — symmetric, and safe.
+    // `verify` gets no such default on purpose: with no `algorithms` it infers
+    // the allowed set from the *key type*, which cannot be read statically.
+    defaultAlg: 'HS256',
     algIsArray: false,
     ruleIdPrefix: 'jsonwebtoken',
     reviewRuleId: 'jsonwebtoken/review',

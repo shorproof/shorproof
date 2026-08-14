@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vitest';
 import { scan } from '../src/engine.ts';
-import { PACKAGES_BY_RULE_PREFIX } from '../src/rules/index.ts';
+import { PACKAGES_BY_RULE_PREFIX, JSONWEBTOKEN_RULES } from '../src/rules/index.ts';
 import { SEVERITY_RANK, type Finding } from '../src/types.ts';
 
 /**
@@ -133,6 +133,43 @@ describe('in a monorepo', () => {
 
     expect(byPackageDir.get('used')?.severity).toBe('info'); // its own usage is confirmed
     expect(byPackageDir.get('unused')?.severity).toBe('high'); // nothing confirms this one
+  });
+});
+
+describe('a library default is confirmed usage', () => {
+  it('reports the safe default instead of staying silent', async () => {
+    // Found on a real backend: two services sign JWTs with no `algorithm`
+    // option, which jsonwebtoken documents and enforces as HS256. The scanner
+    // said nothing, so nothing confirmed the package — and the manifest entry
+    // stayed at full severity, warning about a library whose actual use in that
+    // codebase was provably safe.
+    const { findings } = await scan({ root: fixture('ast-jsonwebtoken') });
+    const byDefault = findings.find((f) => f.title.includes('library default'));
+
+    expect(byDefault?.severity).toBe('safe');
+    expect(byDefault?.algorithm).toBe('HMAC (HS256)');
+    expect(byDefault?.why).toContain('defaults to HS256');
+  });
+
+  it('stays silent when the options object cannot be seen into', async () => {
+    // An options object we cannot resolve may well carry an algorithm. Applying
+    // the default there would be a guess wearing the clothes of a fact.
+    const { findings } = await scan({ root: fixture('ast-jsonwebtoken') });
+    const unresolved = findings.filter((f) => f.ruleId === 'jsonwebtoken/review');
+    expect(unresolved.length).toBeGreaterThan(0);
+    for (const finding of unresolved) {
+      expect(finding.severity).toBe('review'); // never quietly turned into "safe"
+    }
+  });
+
+  it('gives verify no default, because its algorithms come from the key', async () => {
+    // jsonwebtoken's verify.js infers the allowed set from the key type when
+    // `algorithms` is absent, so unlike sign there is nothing static to claim.
+    const jwtRules = [...JSONWEBTOKEN_RULES];
+    const sign = jwtRules.find((r) => r.export === 'sign');
+    const verify = jwtRules.find((r) => r.export === 'verify');
+    expect(sign?.defaultAlg).toBe('HS256');
+    expect(verify?.defaultAlg).toBeUndefined();
   });
 });
 
