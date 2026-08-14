@@ -17,6 +17,27 @@
  *    worse than a sentence telling you where to look.
  * 2. **No effort estimates, no timelines.** The plan orders work; it does not
  *    pretend to know how long that work takes in somebody else's codebase.
+ *
+ * ## What was checked, and against what
+ *
+ * The API shapes below were read out of an installed `jose` (v4.15.9) rather
+ * than recalled, since the project's own standard is that a wrong instruction
+ * is worse than a missing one:
+ *
+ * - `algorithms?: string[]` is a real member of `JWTVerifyOptions`, and
+ *   `jwtVerify(jwt, key, options)` is its signature.
+ * - `SignJWT` chains `setProtectedHeader(h: JWTHeaderParameters): this` into
+ *   `sign(key, options?): Promise<string>`.
+ * - `alg` is required on `CompactJWSHeaderParameters`; `kid?: string` comes
+ *   from `JoseHeaderParameters`, which `JWSHeaderParameters` extends — so
+ *   `{ alg, kid }` is a valid protected header.
+ * - jsonwebtoken's `SUPPORTED_ALGS` (sign.js) lists only RS/PS/ES/HS/none, so
+ *   "jsonwebtoken does not implement ML-DSA" is its own source's answer.
+ *
+ * The algorithm identifiers themselves — `ML-DSA-44/65/87` and the `AKP` key
+ * type — are RFC 9964 facts, and are the same values this project already
+ * asserts in `rules/jwa.ts` and `rules/artifacts.ts`. These recipes do not
+ * introduce a new crypto claim; they restate a reviewed one.
  */
 
 export interface Recipe {
