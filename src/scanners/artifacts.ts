@@ -13,7 +13,7 @@ import {
   jwkKeyType,
 } from '../rules/artifacts.ts';
 import type { ArtifactFinding, Scanner, ScanContext, ScanReport } from '../types.ts';
-import { walkFiles } from '../walk.ts';
+import { fileExtension } from '../walk.ts';
 
 /**
  * The artifact scanner: JWKS/JWK files, PEM private/public keys, and X.509
@@ -342,34 +342,37 @@ const PEM_EXTS = new Set(['.pem', '.crt', '.cer', '.key', '.pub']);
 
 export const artifactsScanner: Scanner = {
   name: 'artifacts',
-  scan({ root }: ScanContext): ScanReport {
-    const files = walkFiles(root, { extensions: [...ARTIFACT_EXTENSIONS] });
+  extensions: ARTIFACT_EXTENSIONS,
+  async scan({ files, tick }: ScanContext): Promise<ScanReport> {
     const findings: ArtifactFinding[] = [];
 
-    for (const file of files) {
+    /** Analyze one artifact file. Never throws — every parse below is guarded. */
+    const analyzeFile = (file: string): void => {
       let source: string;
       try {
         source = readFileSync(file, 'utf8');
       } catch {
-        continue; // unreadable — degrade, don't abort
+        return; // unreadable — degrade, don't abort
       }
-      if (source.length > MAX_ARTIFACT_BYTES) continue;
+      if (source.length > MAX_ARTIFACT_BYTES) return;
 
-      const ext = extname(file);
-      if (PEM_EXTS.has(ext)) {
+      if (PEM_EXTS.has(fileExtension(file))) {
         // A `.pem`/`.crt` may hold a chain of blocks; a `.key` could be PEM.
         findings.push(...analyzePem(source, file));
       } else {
         // `.json` / `.jwks`
         findings.push(...analyzeJwks(source, file));
       }
+    };
+
+    for (const file of files) {
+      // One tick per file on every path, including the early returns above:
+      // a skipped tick would leave the progress total unreachable.
+      analyzeFile(file);
+      const pending = tick?.(file);
+      if (pending) await pending;
     }
 
     return { findings };
   },
 };
-
-function extname(name: string): string {
-  const dot = name.lastIndexOf('.');
-  return dot > 0 ? name.slice(dot).toLowerCase() : '';
-}

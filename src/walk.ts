@@ -23,7 +23,7 @@ export interface WalkOptions {
  */
 export function walkFiles(root: string, options: WalkOptions): string[] {
   const ignore = new Set<string>([...DEFAULT_IGNORE_DIRS, ...(options.ignoreDirs ?? [])]);
-  const extensions = new Set(options.extensions);
+  const extensions = new Set(options.extensions.map((e) => e.toLowerCase()));
   const files: string[] = [];
   const stack: string[] = [root];
 
@@ -41,7 +41,7 @@ export function walkFiles(root: string, options: WalkOptions): string[] {
     for (const entry of entries) {
       if (entry.isDirectory()) {
         if (!ignore.has(entry.name)) stack.push(join(dir, entry.name));
-      } else if (entry.isFile() && extensions.has(extname(entry.name))) {
+      } else if (entry.isFile() && extensions.has(fileExtension(entry.name))) {
         files.push(join(dir, entry.name));
       }
     }
@@ -51,7 +51,7 @@ export function walkFiles(root: string, options: WalkOptions): string[] {
 }
 
 /** Lowercased extension including the dot, or '' if none. Avoids node:path just for this. */
-function extname(name: string): string {
+export function fileExtension(name: string): string {
   const dot = name.lastIndexOf('.');
   return dot > 0 ? name.slice(dot).toLowerCase() : '';
 }

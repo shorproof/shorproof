@@ -12,6 +12,9 @@ shorproof is auth/JWT/enterprise-first and built for correctness: detection is b
 - `npx shorproof . --format sarif` — SARIF 2.1.0 for GitHub code scanning.
 - `npx shorproof . --format cbom` — CycloneDX 1.6 Cryptographic Bill of Materials.
 - `npx shorproof . --fail-on high` — exit `1` on any finding at/above `high` (`--strict` = `--fail-on high`).
+- `npx shorproof . --no-progress` — suppress the interactive scan progress display.
+
+An interactive terminal run animates scan progress, but it is written to **stderr** and is skipped automatically when output is piped or `CI` is set — so **stdout only ever contains the report**. Parse stdout; nothing else is mixed into it.
 
 ## Exit codes
 

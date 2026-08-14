@@ -2,11 +2,15 @@
 import { parseArgs } from 'node:util';
 import { statSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { scan } from './engine.ts';
 import type { ScanResult, Severity } from './types.ts';
 import { SEVERITY_RANK } from './types.ts';
 import { renderText, renderJson, renderSarif, renderCbom } from './reporters/index.ts';
 import { REPORT_FORMATS, isReportFormat, type ReportFormat } from './reporters/index.ts';
+import {
+  progressEnabled,
+  startProgressDisplay,
+  unicodeSupported,
+} from './terminal/progress.ts';
 import { VERSION } from './version.ts';
 
 const HELP = `
@@ -22,6 +26,7 @@ Options:
                                    <critical|high|medium|review>
   --strict                         shorthand for --fail-on high
   --no-color                       disable colored output
+  --no-progress                    disable the scan progress display
   --version, -v                    print version
   --help, -h                       show this help
 
@@ -56,10 +61,11 @@ function fail(message: string): never {
   process.exit(2);
 }
 
-// `--no-color` is handled manually — node:util parseArgs has no boolean negation.
+// `--no-*` flags are handled manually — node:util parseArgs has no boolean negation.
 const rawArgs = process.argv.slice(2);
 const noColorFlag = rawArgs.includes('--no-color');
-const args = rawArgs.filter((a) => a !== '--no-color');
+const noProgressFlag = rawArgs.includes('--no-progress');
+const args = rawArgs.filter((a) => a !== '--no-color' && a !== '--no-progress');
 
 let parsed;
 try {
@@ -120,14 +126,38 @@ try {
   fail(`shorproof: no such directory: ${root}`);
 }
 
-const useColor =
-  format === 'text' &&
-  process.stdout.isTTY === true &&
-  !('NO_COLOR' in process.env) &&
-  !noColorFlag;
+const colorAllowed = !('NO_COLOR' in process.env) && !noColorFlag;
+const useColor = format === 'text' && process.stdout.isTTY === true && colorAllowed;
+
+// The progress display lives on stderr, so it runs for every format — a
+// four-second wait is no more pleasant because the result happens to be JSON —
+// and it can never contaminate stdout, which is a documented public API.
+const progress = progressEnabled({
+  isTTY: process.stderr.isTTY === true,
+  disabledByFlag: noProgressFlag,
+  env: process.env,
+})
+  ? startProgressDisplay({
+      stream: process.stderr,
+      color: colorAllowed && process.stderr.isTTY === true,
+      unicode: unicodeSupported(process.platform, process.env),
+    })
+  : null;
 
 try {
-  const result = await scan({ root });
+  // The engine is imported here, not at the top of the file, for two reasons.
+  // It pulls in Babel, which is ~400ms of module loading — the very stretch of
+  // silence this display exists to explain, so the animation has to be running
+  // before it starts. And `--help`/`--version` return long before this line,
+  // which is why they are now instant instead of paying for a parser they never
+  // use.
+  const { scan } = await import('./engine.ts');
+  const result = await scan({
+    root,
+    onProgress: progress ? (event) => progress.update(event) : undefined,
+  });
+  // Erase the animation before a single byte of report is written.
+  progress?.stop();
   process.stdout.write(render(result, format, useColor));
 
   // Exit 1 when any finding is at or above the chosen threshold. safe/info rank
@@ -139,5 +169,6 @@ try {
     }
   }
 } catch (err) {
+  progress?.stop();
   fail(`shorproof: ${(err as Error).message}`);
 }

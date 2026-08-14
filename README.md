@@ -33,6 +33,10 @@ npx shorproof --format cbom        # CycloneDX 1.6 Cryptographic BOM
 # CI gating
 npx shorproof --fail-on high       # exit 1 on any high+ finding
 npx shorproof --strict             # shorthand for --fail-on high
+
+# Display
+npx shorproof --no-progress        # no scan progress display
+npx shorproof --no-color           # no ANSI color
 ```
 
 Or add it as a dev dependency:
@@ -167,6 +171,30 @@ SHA-256 is never flagged as a risk, and symmetric crypto is never implied to be 
 ```
 
 A file that can't be parsed, or whose AST traversal throws (e.g. a duplicate declaration in a vendored or concatenated bundle), is recorded in `skipped` and surfaced — in the text footer and this JSON array — **never silently dropped, and never aborting the scan.** One un-analyzable file must not hide the findings in the rest of the tree.
+
+## Scan progress
+
+An interactive run shows a band of cells in superposition that **collapses** into
+solid blocks as files are finished:
+
+```text
+  ⟨███▒░▓▒░▓░▒▓⟩ ast       124/380 files 0.9s
+```
+
+The two halves mean different things on purpose. The **shimmer** moves every
+frame and says only "still running". The **collapse** moves only when files are
+genuinely finished — `done / total`, never a timer, never an easing curve — and
+while the file total is still unknown, nothing collapses at all, because there
+is no honest fraction to draw yet. A bar that drifts forward on a clock is
+lying about work it has not done; this tool doesn't do that with findings, and
+it won't do it with a progress bar either.
+
+It stays out of the way: nothing is drawn for a scan that finishes in under
+120ms, the animation is written to **stderr** so `--json`/`--format sarif`
+piping is untouched, and it is skipped entirely when output is piped, in CI, or
+on `TERM=dumb`. Disable it with `--no-progress` or `SHORPROOF_PROGRESS=0`; force
+it on in a terminal that reports itself badly with `SHORPROOF_PROGRESS=1`; force
+the ASCII glyph set with `SHORPROOF_ASCII=1`.
 
 ## Exit codes
 

@@ -26,7 +26,6 @@ import {
   webcryptoOutcome,
 } from '../rules/index.ts';
 import { JWA_ALGS } from '../rules/jwa.ts';
-import { walkFiles } from '../walk.ts';
 import { parseSource, traverse } from '../babel.ts';
 import { resolveCallTarget, resolveCallee, type CallTarget } from './binding.ts';
 import { objectProperty, resolveObject, resolveString, resolveStringArray } from './constprop.ts';
@@ -477,28 +476,41 @@ export function scanSource(file: string, source: string): AstFinding[] {
  */
 export const astScanner: Scanner = {
   name: 'ast',
-  scan({ root }: ScanContext): ScanReport {
+  extensions: SOURCE_EXTENSIONS,
+  async scan({ files, tick }: ScanContext): Promise<ScanReport> {
     const findings: AstFinding[] = [];
     const skipped: SkippedFile[] = [];
-    for (const file of walkFiles(root, { extensions: SOURCE_EXTENSIONS })) {
+
+    /** Analyze one file. Never throws: every failure mode lands in `skipped`. */
+    const analyzeFile = (file: string): void => {
       let source: string;
       try {
         source = readFileSync(file, 'utf8');
       } catch {
-        continue; // unreadable file — skip, don't abort the scan
+        return; // unreadable file — skip, don't abort the scan
       }
 
       const ast = parseSource(source, file);
       if (!ast) {
         skipped.push({ file, reason: 'parse error' });
-        continue;
+        return;
       }
       try {
         findings.push(...analyzeAst(ast, file, source));
       } catch (err) {
         skipped.push({ file, reason: `analysis error: ${(err as Error).message}` });
       }
+    };
+
+    for (const file of files) {
+      // analyzeFile swallows its own failures, so the tick below runs for every
+      // file on every path — an under-counted file would leave the progress bar
+      // permanently short of its own total.
+      analyzeFile(file);
+      const pending = tick?.(file);
+      if (pending) await pending;
     }
+
     return { findings, skipped };
   },
 };

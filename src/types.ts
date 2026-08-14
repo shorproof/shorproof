@@ -207,6 +207,41 @@ export type Finding = DepFinding | AstFinding | ArtifactFinding;
 export interface ScanContext {
   /** Absolute path to the scan root. */
   readonly root: string;
+  /**
+   * The files this scanner owns, already filtered to its `extensions`. The
+   * engine walks the tree exactly once and hands each scanner its slice, so the
+   * tree is read once and the file counts are known before any scanning starts
+   * — which is what lets progress report a real denominator. A scanner that
+   * declares no extensions (e.g. `deps`, which reads one known path) gets an
+   * empty array and finds its own input.
+   */
+  readonly files: readonly string[];
+  /**
+   * Called once per file, after the scanner is done with it. This single hook
+   * carries three concerns that all live at the same instant:
+   *
+   * - **progress** — the engine counts the call,
+   * - **cancellation** — it throws if `signal` has been aborted,
+   * - **yielding** — it returns a promise when the event loop is overdue a
+   *   breath, so a terminal renderer (or an editor UI) can actually repaint.
+   *
+   * It returns `void` on the vast majority of calls and a promise only when it
+   * is time to yield, so the common path costs nothing. Callers must await the
+   * result when there is one:
+   *
+   * ```ts
+   * const pending = ctx.tick?.(file);
+   * if (pending) await pending;
+   * ```
+   *
+   * Call it exactly once per file, on every path — including files that were
+   * unreadable or skipped. A missed tick makes the progress bar under-count and
+   * never reach the end, which is precisely the kind of dishonest UI this
+   * design exists to avoid.
+   */
+  readonly tick?: (file: string) => void | Promise<void>;
+  /** Aborts the scan when signalled. Checked at every `tick` and between phases. */
+  readonly signal?: AbortSignal;
 }
 
 /**
@@ -232,6 +267,14 @@ export interface ScanReport {
 export interface Scanner {
   /** Stable identifier, e.g. "deps". Used in diagnostics and `--scanner` filtering. */
   readonly name: string;
+  /**
+   * Lowercase, dot-prefixed file extensions this scanner consumes, e.g.
+   * ['.ts', '.js']. The engine walks the tree once for the union of every
+   * scanner's extensions and passes back the matching slice in
+   * `ScanContext.files`. Omit it for a scanner that reads a known path instead
+   * of a tree (the `deps` manifest scan); it then receives no files.
+   */
+  readonly extensions?: readonly string[];
   scan(ctx: ScanContext): Promise<ScanReport> | ScanReport;
 }
 

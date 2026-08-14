@@ -5,6 +5,47 @@ All notable changes to **shorproof** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Scan progress display** — a band of cells in superposition that collapses
+  into solid blocks as files are finished. Forward motion comes only from
+  completed files (`done / total`); while the file total is still unknown
+  nothing collapses, because there is no honest fraction to draw. Written to
+  **stderr**, so `--json`/`--format sarif`/`--format cbom` on stdout are
+  byte-for-byte unchanged. Nothing is drawn for scans under 120ms, and the
+  display is skipped entirely when output is piped, in CI, or on `TERM=dumb`.
+  New `--no-progress` flag; `SHORPROOF_PROGRESS=0|1` and `SHORPROOF_ASCII=1`
+  environment overrides. The cursor is restored on exit and on Ctrl-C.
+- **`ScanOptions.onProgress`** — structured progress events
+  (`ScanProgressEvent`), and **`ScanOptions.signal`** for cancellation via an
+  `AbortSignal`. Both are part of the public library API: the engine reports
+  what it is doing and stops when told to, without knowing anything about a
+  terminal. `scanSource` is now exported for single-file analysis.
+
+### Changed
+
+- The engine **walks the tree once** for the union of every scanner's
+  extensions and hands each scanner its own slice, instead of each scanner
+  walking the whole tree itself. The tree is read once rather than twice, and
+  the per-scanner file counts are known before scanning starts — which is what
+  lets progress quote a real denominator. `Scanner` gains an optional
+  `extensions` field; `ScanContext` gains `files`, `tick` and `signal`.
+- `--help` and `--version` no longer load the AST parser they never use
+  (~450ms → ~80ms). The engine is imported on demand, which also means the
+  progress display is already running during that load.
+- Scanning yields the event loop on a time budget while a scan is being observed
+  or is cancellable, so a long scan can repaint and can be interrupted. An
+  unobserved scan (piped, CI, or a plain library call) never yields and pays
+  nothing.
+
+### Fixed
+
+- Library layer (`engine`, `scanners`, `rules`, `reporters`) no longer touches
+  `process`, and an eslint rule now enforces that — it must stay host-agnostic
+  so an editor extension can drive the same scan.
+
 ## [0.1.0] — 2026-07-19
 
 The first real scanner release. v0.0.1 was a dependency-manifest checker; 0.1.0
