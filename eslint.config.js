@@ -3,7 +3,16 @@ import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
   {
-    ignores: ['dist/**', 'node_modules/**', 'test/fixtures/**', 'bin/**'],
+    // `scripts/demo/project` is a fixture the demo GIF is generated from, not
+    // source: it is deliberately written the way a real project would be.
+    ignores: [
+      'dist/**',
+      'node_modules/**',
+      'test/fixtures/**',
+      'bin/**',
+      'scripts/demo/project/**',
+      'scripts/demo/.work/**',
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
