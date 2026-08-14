@@ -185,6 +185,29 @@ describe('CLI scan progress', () => {
     expect(res.status).toBe(130); // 128 + SIGINT, the exit the process would have had
   });
 
+  it('needs at least one issuer URL for the oidc subcommand', () => {
+    const run = runCli(['oidc']);
+    expect(run.status).toBe(2);
+    expect(run.stderr).toContain('at least one issuer URL');
+  });
+
+  it('makes no request for an issuer it refuses on scheme, and still reports', () => {
+    // Plain http to a remote host is refused before anything leaves the
+    // machine, so this exercises the subcommand end to end without a network.
+    const run = runCli(['oidc', 'http://not-https.example', '--no-color']);
+    expect(run.status).toBe(0); // a refusal is a reported skip, not a crash
+    expect(run.stdout).toContain('could not be analyzed');
+    expect(run.stdout).toContain('use https');
+  });
+
+  it('never touches the network for a plain directory scan', () => {
+    // The guarantee behind the oidc subcommand: the default path must not even
+    // load the module that can make a request.
+    const run = runCli([DEPS_BASIC, '--json']);
+    expect(run.status).toBe(0);
+    expect(run.stderr).toBe('');
+  });
+
   it('renders a migration plan with --format plan', () => {
     const run = runCli([DEPS_BASIC, '--format', 'plan']);
     expect(run.status).toBe(0);

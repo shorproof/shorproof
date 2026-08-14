@@ -12,6 +12,9 @@ shorproof is auth/JWT/enterprise-first and built for correctness: detection is b
 - `npx shorproof . --format sarif` — SARIF 2.1.0 for GitHub code scanning.
 - `npx shorproof . --format cbom` — CycloneDX 1.6 Cryptographic Bill of Materials.
 - `npx shorproof . --format plan` — an ordered Markdown migration plan (what to fix first, and why that order).
+- `npx shorproof oidc <issuer-url>...` — audit live OpenID Connect issuers (discovery document + JWKS + advertised signing algorithms).
+
+**Network:** `oidc` is the only command that makes an outbound request, and it fetches only URLs given to it on the command line. Every other invocation — including the default scan — is entirely offline.
 - `npx shorproof . --fail-on high` — exit `1` on any finding at/above `high` (`--strict` = `--fail-on high`).
 - `npx shorproof . --no-progress` — suppress the interactive scan progress display.
 

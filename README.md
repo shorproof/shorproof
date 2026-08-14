@@ -25,6 +25,9 @@ It scans **source code, dependencies, JWT/JWKS, and PEM/X.509 key material**, an
 npx shorproof                      # scan the current project
 npx shorproof ./api                # scan a specific directory
 
+# Audit a live OpenID Connect issuer (the only command that uses the network)
+npx shorproof oidc https://acme.auth0.com
+
 # Output formats
 npx shorproof --json               # stable machine-readable JSON
 npx shorproof --format sarif       # SARIF 2.1.0 for GitHub code scanning
@@ -81,6 +84,7 @@ Scanned /srv/api
 | **deps** | `package.json` dependencies | curated knowledge base of crypto packages |
 | **ast** | JS/TS source | Babel AST, **binding-aware** — keys off the resolved import (any alias, `require`, namespace, dynamic `import()`), and confirms a vulnerable *usage* before reporting |
 | **artifacts** | JWKS/JWK, PEM keys, X.509 certs | parsed with native `node:crypto`; certs valid past ~2030 are elevated |
+| **oidc** | live OpenID Connect issuers | opt-in subcommand — discovery doc + `jwks_uri`, classified by the same code as a local JWKS |
 
 The AST scanner covers Node `crypto` (sign/verify, `generateKeyPair`, ECDH, DH, `publicEncrypt`/`privateDecrypt`), **WebCrypto** `crypto.subtle.*`, and the JWT stack — `jsonwebtoken`, `jose` (incl. the `SignJWT` builder) and `express-jwt` — resolving algorithm options by constant propagation and recognizing **ML-DSA-44/65/87 as already post-quantum**. Importing a crypto library is never, by itself, a finding.
 
@@ -176,6 +180,39 @@ SHA-256 is never flagged as a risk, and symmetric crypto is never implied to be 
 ```
 
 A file that can't be parsed, or whose AST traversal throws (e.g. a duplicate declaration in a vendored or concatenated bundle), is recorded in `skipped` and surfaced — in the text footer and this JSON array — **never silently dropped, and never aborting the scan.** One un-analyzable file must not hide the findings in the rest of the tree.
+
+## Auditing live issuers (`shorproof oidc`)
+
+Which of your identity providers still signs everything with RS256? Point
+shorproof at them:
+
+```bash
+npx shorproof oidc https://acme.auth0.com https://login.acme.com
+```
+
+It reads each issuer's `/.well-known/openid-configuration`, follows `jwks_uri`,
+and classifies **the published keys** and **the advertised signing algorithms** —
+with the same code that classifies a `jwks.json` on disk, so a deployed issuer
+and a committed key file get the same verdict. `kty: AKP` (RFC 9964, ML-DSA)
+comes back `safe` ✓. Every output format works, including `--format plan`, and
+`--fail-on` gates CI as usual.
+
+An advertised algorithm is treated as a **capability, not a usage** — the same
+rule that keeps a crypto library in `package.json` from being a finding on its
+own. An endpoint offering only Shor-breakable algorithms is confirmed (no client
+configuration can avoid it); an endpoint that also offers a quantum-safe option
+is `review`, because which one your tokens use depends on configuration this
+scan cannot see. That verdict is computed **per endpoint**, so an issuer whose
+request objects accept ML-DSA cannot mask ID tokens that are still RSA-only.
+
+**About the network.** This is the only command that makes an outbound request.
+A plain `shorproof` scan never does — it doesn't even load the module that
+could. It fetches only URLs you type: there is deliberately no "find issuer URLs
+in the source and audit them" mode, because fetching URLs discovered inside
+files is how a scanner becomes an SSRF vector in someone's CI. Requests are
+bounded by scheme (https only, plain http for localhost alone — re-checked
+after every redirect), a 10s timeout, a 1MB body cap, and 3 redirect hops. One
+unreachable issuer never hides what the others said.
 
 ## Migration plan (`--format plan`)
 

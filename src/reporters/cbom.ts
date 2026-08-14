@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { relative, sep } from 'node:path';
 import type { Category, Finding, ScanResult, Severity } from '../types.ts';
+import { locationUri } from './paths.ts';
 
 /**
  * CycloneDX 1.6 CBOM (Cryptographic Bill of Materials) reporter.
@@ -71,7 +71,7 @@ function algorithmParams(algorithm: string): { parameterSetIdentifier?: string; 
 }
 
 function toLocation(file: string, root: string): string {
-  return (relative(root, file) || file).split(sep).join('/');
+  return locationUri(file, root);
 }
 
 interface Occurrence {

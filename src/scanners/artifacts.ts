@@ -248,7 +248,14 @@ interface Jwk {
   readonly alg?: string;
 }
 
-function analyzeJwks(source: string, file: string): ArtifactFinding[] {
+/**
+ * Classify every key in a JWKS document. Exported because a key set is a key
+ * set wherever it comes from: the `oidc` command feeds it the body fetched from
+ * a live `jwks_uri` with the URL as `file`, so a deployed identity provider and
+ * a committed `jwks.json` are judged by exactly the same code — no second
+ * implementation of the crypto to drift out of step with this one.
+ */
+export function analyzeJwks(source: string, file: string): ArtifactFinding[] {
   // Gate: a JWK always carries a `kty` member (RFC 7517). No `"kty"` substring
   // means this JSON cannot be a key set — skip without parsing.
   if (!source.includes('"kty"')) return [];

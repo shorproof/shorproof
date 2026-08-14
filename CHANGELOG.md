@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`shorproof oidc <issuer-url>...`** — audit live OpenID Connect issuers.
+  Reads each issuer's discovery document, follows `jwks_uri`, and classifies the
+  published keys and the advertised signing algorithms. Key classification
+  reuses `analyzeJwks` — the same function that reads a `jwks.json` on disk — so
+  a deployed issuer and a committed key file cannot get different verdicts.
+  `kty: AKP` (RFC 9964) is reported `safe`. Works with every output format,
+  including `--format plan`, and with `--fail-on`.
+  - An advertised algorithm is a **capability, not a usage**: an endpoint
+    offering only Shor-breakable algorithms is confirmed, while an endpoint that
+    also offers a quantum-safe option is `review`. The verdict is computed **per
+    endpoint**, so ML-DSA support for request objects cannot mask ID tokens that
+    are still RSA-only.
+  - **This is the only command that touches the network.** A plain `shorproof`
+    scan makes no requests and does not even load the module that could. It
+    fetches only URLs typed by a human — there is deliberately no
+    "audit URLs found in source" mode, which would make the scanner an SSRF
+    vector in CI. Requests are bounded: https only (plain http for loopback
+    alone, re-checked after every redirect), 10s timeout, 1MB body cap, 3
+    redirect hops. `fetch` is injectable, and the test suite makes no real
+    requests. One unreachable issuer is reported as a skip and never hides the
+    others.
+
 - **`--format plan`** — an ordered Markdown migration plan, not another view of
   the findings list. It exists because signature migration has an ordering trap
   a findings list cannot express: switch a signer to ML-DSA before every
@@ -71,6 +93,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Library layer (`engine`, `scanners`, `rules`, `reporters`) no longer touches
   `process`, and an eslint rule now enforces that — it must stay host-agnostic
   so an editor extension can drive the same scan.
+- Reporters no longer relativize a remote location. A finding whose location is
+  a URL was being run through `path.relative()`, which treats it as a path and
+  produces confident nonsense (`https://acme.com/jwks.json` rendering as
+  `jwks.json`). SARIF additionally no longer pins a remote URI to `SRCROOT`, and
+  omits `originalUriBaseIds` entirely when nothing references it.
+- The migration plan names each artifact that shares a location. Four keys in
+  one JWKS have one URL and no line numbers, so the plan listed that URL four
+  times and named none of the keys needing rotation; each entry now carries its
+  `kid`.
 
 ## [0.1.0] — 2026-07-19
 

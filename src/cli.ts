@@ -18,6 +18,7 @@ shorproof v${VERSION} — post-quantum readiness scanner
 
 Usage:
   npx shorproof [dir] [options]
+  npx shorproof oidc <issuer-url>... [options]
 
 Options:
   --format <fmt>                   output format (default: text)
@@ -34,6 +35,16 @@ Options:
 Scans dependency manifests, JS/TS source (AST), and key/cert artifacts
 (JWKS/PEM/X.509). SARIF 2.1.0 output feeds GitHub code scanning; CBOM is
 CycloneDX 1.6. Exit codes: 0 clean/reported, 1 threshold met, 2 usage/IO error.
+
+  oidc   Audit live OpenID Connect issuers: reads each issuer's discovery
+         document and JWKS, and classifies the published keys and advertised
+         signing algorithms. This is the only command that touches the
+         network, it only ever fetches URLs you type, and a plain
+         \`shorproof\` scan makes no requests at all.
+
+           npx shorproof oidc https://acme.auth0.com https://login.acme.com
+
+         (To scan a directory literally named "oidc", write ./oidc.)
 `;
 
 /** Severities a --fail-on threshold may name (safe/info are never failures). */
@@ -119,46 +130,77 @@ if (values['fail-on'] !== undefined) {
   failOn = 'high';
 }
 
-const dir = positionals[0] ?? '.';
-const root = resolve(process.cwd(), dir);
+// `oidc` is the one subcommand: everything else treats the positional as a
+// directory. A directory genuinely named "oidc" is reachable as `./oidc`.
+const isOidc = positionals[0] === 'oidc';
+const issuers = isOidc ? positionals.slice(1) : [];
+if (isOidc && issuers.length === 0) {
+  fail('shorproof: oidc needs at least one issuer URL, e.g. shorproof oidc https://acme.auth0.com');
+}
 
-try {
-  const stat = statSync(root);
-  if (!stat.isDirectory()) fail(`shorproof: not a directory: ${root}`);
-} catch {
-  fail(`shorproof: no such directory: ${root}`);
+const dir = positionals[0] ?? '.';
+const root = isOidc ? issuers.join(', ') : resolve(process.cwd(), dir);
+
+if (!isOidc) {
+  try {
+    const stat = statSync(root);
+    if (!stat.isDirectory()) fail(`shorproof: not a directory: ${root}`);
+  } catch {
+    fail(`shorproof: no such directory: ${root}`);
+  }
 }
 
 const colorAllowed = !('NO_COLOR' in process.env) && !noColorFlag;
 const useColor = format === 'text' && process.stdout.isTTY === true && colorAllowed;
 
-// The progress display lives on stderr, so it runs for every format — a
-// four-second wait is no more pleasant because the result happens to be JSON —
-// and it can never contaminate stdout, which is a documented public API.
-const progress = progressEnabled({
+const showProgress = progressEnabled({
   isTTY: process.stderr.isTTY === true,
   disabledByFlag: noProgressFlag,
   env: process.env,
-})
-  ? startProgressDisplay({
-      stream: process.stderr,
-      color: colorAllowed && process.stderr.isTTY === true,
-      unicode: unicodeSupported(process.platform, process.env),
-    })
-  : null;
+});
 
-try {
+// The progress display lives on stderr, so it runs for every format — a
+// four-second wait is no more pleasant because the result happens to be JSON —
+// and it can never contaminate stdout, which is a documented public API.
+const progress =
+  showProgress && !isOidc
+    ? startProgressDisplay({
+        stream: process.stderr,
+        color: colorAllowed && process.stderr.isTTY === true,
+        unicode: unicodeSupported(process.platform, process.env),
+      })
+    : null;
+
+/** Scan a directory. The engine (and Babel with it) is loaded only on this path. */
+async function runScan(): Promise<ScanResult> {
   // The engine is imported here, not at the top of the file, for two reasons.
   // It pulls in Babel, which is ~400ms of module loading — the very stretch of
-  // silence this display exists to explain, so the animation has to be running
-  // before it starts. And `--help`/`--version` return long before this line,
-  // which is why they are now instant instead of paying for a parser they never
-  // use.
+  // silence the progress display exists to explain, so the animation has to be
+  // running before it starts. And `--help`/`--version` return long before this
+  // line, which is why they are now instant instead of paying for a parser they
+  // never use.
   const { scan } = await import('./engine.ts');
-  const result = await scan({
+  return scan({
     root,
     onProgress: progress ? (event) => progress.update(event) : undefined,
   });
+}
+
+/**
+ * Audit live issuers. Loaded on demand too — the network module is never even
+ * imported unless somebody typed `oidc`. Each issuer is announced as it is
+ * fetched rather than animated: there are a handful of requests, and knowing
+ * *which* issuer a ten-second timeout is stuck on is the useful thing.
+ */
+async function runOidc(): Promise<ScanResult> {
+  const { auditIssuers } = await import('./oidc/fetch.ts');
+  return auditIssuers(issuers, {
+    onIssuer: showProgress ? (issuer) => process.stderr.write(`  → ${issuer}\n`) : undefined,
+  });
+}
+
+try {
+  const result = isOidc ? await runOidc() : await runScan();
   // Erase the animation before a single byte of report is written.
   progress?.stop();
   process.stdout.write(render(result, format, useColor));
