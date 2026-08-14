@@ -131,37 +131,84 @@ export function renderAgility(result: ScanResult): string {
     groups.set(source, group);
   }
 
-  const located = [...groups.values()].reduce((sum, g) => sum + g.editPoints.size, 0);
+  // The blast radius counts only what would actually have to change. Decisions
+  // already on a safe algorithm still belong in the table — that is the
+  // codebase's agility picture, and it is what an HS256 site would cost if it
+  // ever moved — but folding them into the headline would say a migration is
+  // bigger than it is, which is the opposite of the point of measuring it.
+  const changing = all.filter((f) => f.severity !== 'safe');
+  const settled = all.length - changing.length;
+
+  const changingPoints = new Set<string>();
+  for (const finding of changing) {
+    const point = editPoint(finding, result.root);
+    if (point !== null) changingPoints.add(point);
+  }
+  const located = changingPoints.size;
   const files = new Set(
-    all
+    changing
       .filter((f) => editPoint(f, result.root) !== null)
       .map((f) => locationUri(f.location.file, result.root)),
   );
 
   out.push(
-    `${plural(all.length, 'algorithm decision')} across ${plural(new Set(all.map((f) => f.location.file)).size, 'file')}.`,
+    `${plural(all.length, 'algorithm decision')} across ${plural(new Set(all.map((f) => f.location.file)).size, 'file')}${
+      settled > 0
+        ? `, ${settled} of ${verb(settled, 'which is', 'which are')} already on a safe algorithm`
+        : ''
+    }.`,
   );
   out.push('');
 
   // --- the table -------------------------------------------------------
-  out.push('| Where the algorithm comes from | Sites | Edit points | Cost |');
-  out.push('| --- | ---: | ---: | --- |');
+  // The edit-point column counts the same set as the headline — only decisions
+  // that would change. A column that disagreed with the number under it would
+  // make a reader distrust both.
+  const changingSet = new Set(changing);
+  out.push(
+    settled > 0
+      ? '| Where the algorithm comes from | Sites | To change | Edit points | Cost |'
+      : '| Where the algorithm comes from | Sites | Edit points | Cost |',
+  );
+  out.push(settled > 0 ? '| --- | ---: | ---: | ---: | --- |' : '| --- | ---: | ---: | --- |');
   for (const source of ORDER) {
     const group = groups.get(source);
     if (!group) continue;
-    const points =
-      source === 'config' ? '0' : group.editPoints.size > 0 ? String(group.editPoints.size) : '?';
-    out.push(`| ${LABEL[source]} | ${group.sites.length} | ${points} | ${COST[source]} |`);
+    const toChange = group.sites.filter((f) => changingSet.has(f));
+    const points = new Set<string>();
+    for (const site of toChange) {
+      const point = editPoint(site, result.root);
+      if (point !== null) points.add(point);
+    }
+    const cell =
+      source === 'config'
+        ? '0'
+        : toChange.length === 0
+          ? '0'
+          : points.size > 0
+            ? String(points.size)
+            : '?';
+    const middle = settled > 0 ? ` ${toChange.length} |` : '';
+    out.push(`| ${LABEL[source]} | ${group.sites.length} |${middle} ${cell} | ${COST[source]} |`);
   }
   out.push('');
 
   // --- the headline ----------------------------------------------------
-  out.push(`**Blast radius: ${plural(located, 'edit point')} across ${plural(files.size, 'file')}.**`);
+  const radius = `Blast radius: ${plural(located, 'edit point')} across ${plural(files.size, 'file')}`;
+  out.push(
+    settled > 0
+      ? `**${radius}** — counting only the ${plural(changing.length, 'decision')} that would change.`
+      : `**${radius}.**`,
+  );
   out.push('');
+  // Scoped to the same set as the number they qualify — a safe HS256 site read
+  // from configuration is not a caveat on a migration's size.
   const caveats: string[] = [];
-  const imported = groups.get('imported');
-  const dynamic = groups.get('dynamic');
-  const config = groups.get('config');
+  const changingIn = (source: AgilitySource): number =>
+    changing.filter((f) => f.agility.source === source).length;
+  const imported = changingIn('imported') > 0 ? { sites: { length: changingIn('imported') } } : null;
+  const dynamic = changingIn('dynamic') > 0 ? { sites: { length: changingIn('dynamic') } } : null;
+  const config = changingIn('config') > 0 ? { sites: { length: changingIn('config') } } : null;
   if (imported) {
     const n = imported.sites.length;
     caveats.push(
@@ -230,8 +277,14 @@ export function renderAgility(result: ScanResult): string {
         ) || (a.location.line ?? 0) - (b.location.line ?? 0),
     )) {
       const where = `${locationUri(site.location.file, result.root)}:${site.location.line ?? 0}`;
+      // Only worth pointing elsewhere when the definition *is* elsewhere. An
+      // inline literal in a multi-line call sits a line or two below the call
+      // it belongs to, and saying "inline — defined at line 45" of a site
+      // reported at line 44 reads as a contradiction rather than a fact.
       const definedAt =
-        site.agility.line !== undefined && site.agility.line !== site.location.line
+        site.agility.source !== 'inline' &&
+        site.agility.line !== undefined &&
+        site.agility.line !== site.location.line
           ? ` → defined at line ${site.agility.line}`
           : '';
       const name = site.agility.name ? ` \`${site.agility.name}\`` : '';

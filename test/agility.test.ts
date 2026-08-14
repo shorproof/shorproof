@@ -61,6 +61,22 @@ describe('each agility level is recognised', () => {
     expect(site.agility?.name).toBe('SIGNING_ALG');
   });
 
+  it('does not send an inline literal "somewhere else"', async () => {
+    // Found by running against a real project: a multi-line call has its
+    // literal a line or two below the call site, so an inline decision was
+    // rendered as "inline at the call site … → defined at line 45" beside a
+    // site reported at line 44 — which reads as a contradiction.
+    const report = renderAgility(await scan({ root: AGILITY }));
+    const inlineSection = report.slice(report.indexOf('## inline at the call site'));
+    const nextHeading = inlineSection.indexOf('\n## ', 1);
+    const body = nextHeading === -1 ? inlineSection : inlineSection.slice(0, nextHeading);
+    expect(body).not.toContain('defined at line');
+
+    // A genuinely elsewhere definition still says so.
+    const moduleSection = report.slice(report.indexOf('## a module-level const'));
+    expect(moduleSection).toContain('defined at line 4');
+  });
+
   it('names the environment variable a runtime choice comes from', async () => {
     const { findings } = await scan({ root: AGILITY });
     const site = findings.find((f) => f.location.file.endsWith('config.mjs') && f.location.line === 4);
@@ -102,6 +118,46 @@ describe('the count', () => {
     const report = renderAgility(await scan({ root: AGILITY }));
     expect(report).toContain('This is a lower bound');
     expect(report).toContain('another module, which this scan did not follow');
+  });
+
+  it('leaves already-safe decisions out of the blast radius', async () => {
+    // Found by running against a real project: four decisions, two of them
+    // HS256 and already safe, reported as "blast radius: 4". Somebody sizing
+    // that migration would have believed it was twice the work it is.
+    const jwt = fileURLToPath(new URL('./fixtures/ast-jsonwebtoken', import.meta.url));
+    const result = await scan({ root: jwt });
+    const report = renderAgility(result);
+
+    const all = result.findings.filter((f) => f.source === 'ast' && f.agility);
+    const safe = all.filter((f) => f.severity === 'safe');
+    expect(safe.length).toBeGreaterThan(0);
+
+    expect(report).toContain(`${safe.length} of which is already on a safe algorithm`);
+    expect(report).toContain('counting only the');
+    // Every safe site is still listed — the agility picture is complete even
+    // though the headline is scoped to work.
+    for (const site of safe) {
+      expect(report).toContain(`:${site.location.line}`);
+    }
+  });
+
+  it('keeps the table’s edit-point column agreeing with the headline', async () => {
+    const jwt = fileURLToPath(new URL('./fixtures/ast-jsonwebtoken', import.meta.url));
+    const report = renderAgility(await scan({ root: jwt }));
+
+    const headline = /Blast radius: (\d+) edit point/.exec(report);
+    expect(headline).not.toBeNull();
+
+    // Sum the last-but-one column of every table row.
+    const rows = report
+      .split('\n')
+      .filter((l) => l.startsWith('| ') && !l.startsWith('| ---') && !l.includes('Sites |'));
+    const total = rows.reduce((sum, row) => {
+      const cells = row.split('|').map((c) => c.trim());
+      const points = Number(cells[cells.length - 3]);
+      return sum + (Number.isFinite(points) ? points : 0);
+    }, 0);
+    expect(total).toBe(Number(headline![1]));
   });
 
   it('agrees with itself: table sites equal the decisions counted', async () => {

@@ -173,6 +173,41 @@ describe('finished and unproven work stays out of the steps', () => {
     expect(markdown).toContain('capability, not a call site');
     expect(markdown).not.toContain('### Step');
   });
+
+  it('keeps every dependency in inventory whatever its severity', async () => {
+    // Found by running against a real project: partitioning by severity before
+    // role sent a `review` dependency into "needs a human look", where it was
+    // told "the algorithm could not be resolved statically" — which never
+    // happened to it, nothing was ever resolved. A `safe` one was listed under
+    // "already safe" as a migrated *site*, pointing at a file with no line.
+    const { result, markdown } = await plan(DEPS_BASIC);
+
+    const inventory = result.findings.filter((f) => f.role === 'inventory');
+    expect(inventory.some((f) => f.severity === 'review')).toBe(true);
+    expect(inventory.some((f) => f.severity === 'safe')).toBe(true);
+
+    const deps = markdown.slice(markdown.indexOf('## Dependencies'));
+    for (const finding of inventory) {
+      expect(deps, `${finding.ruleId} belongs in the dependency inventory`).toContain(finding.title);
+    }
+    // And nowhere that describes call sites.
+    expect(markdown).not.toContain('## Needs a human look');
+    expect(markdown).not.toContain('## Already safe');
+  });
+
+  it('shows each dependency’s verdict, since the section mixes severities', async () => {
+    const { markdown } = await plan(DEPS_BASIC);
+    expect(markdown).toMatch(/- \*\*crypto-js[^\n]*· review ·/);
+    expect(markdown).toMatch(/- \*\*bcrypt[^\n]*· safe ·/);
+    expect(markdown).toMatch(/- \*\*jsonwebtoken[^\n]*· high ·/);
+  });
+
+  it('calls a manifest entry a package rather than a site', async () => {
+    const { markdown } = await plan(DEPS_BASIC);
+    const deps = markdown.slice(markdown.indexOf('## Dependencies'));
+    expect(deps).toContain('package');
+    expect(deps).not.toMatch(/· \d+ sites?$/m);
+  });
 });
 
 describe('the two tracks', () => {
